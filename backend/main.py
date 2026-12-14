@@ -19,6 +19,12 @@ from backend.schemas.incident import IncidentUpdate
 from backend.core.exception_handlers import (
     register_exception_handlers
 )
+from typing import Annotated
+from fastapi import Depends
+
+from backend.core.dependencies import (
+    get_incident_service
+)
 
 app = FastAPI(
     title="IncidentHub AI",
@@ -28,12 +34,15 @@ app = FastAPI(
 
 register_exception_handlers(app)
 
-service = IncidentService(
-    repository=InMemoryIncidentRepository(),
-    notifier=SlackNotifier(),
-    ai_provider=MockAIProvider()
-)
-
+# service = IncidentService(
+#     repository=InMemoryIncidentRepository(),
+#     notifier=SlackNotifier(),
+#     ai_provider=MockAIProvider()
+# )
+IncidentServiceDep = Annotated[
+    IncidentService,
+    Depends(get_incident_service)
+]
 
 @app.get("/")
 def root():
@@ -45,8 +54,13 @@ def health_check():
     return {"status": "healthy"}
 
 
-@app.get("/incidents")
-def get_incidents():
+@app.get(
+    "/incidents",
+    response_model=list[IncidentResponse]
+)
+
+def get_incidents(service: IncidentServiceDep):
+
     return [
         incident.get_details()
         for incident in service.get_all_incidents()
@@ -56,27 +70,23 @@ def get_incidents():
     "/incidents/{incident_id}",
     response_model=IncidentResponse
 )
-def get_incident(incident_id: int):
-
+def get_incident(
+    incident_id: int,
+    service: IncidentServiceDep
+):
     return service.get_incident(
         incident_id
     ).get_details()
-
-@app.get("/info")
-def application_info():
-    return {
-        "name": "IncidentHub AI",
-        "version": "1.0.0"
-    }
-
 
 @app.post(
     "/incidents",
     response_model=IncidentResponse,
     status_code=201
 )
-def create_incident(data: IncidentCreate):
-
+def create_incident(
+    data: IncidentCreate,
+    service: IncidentServiceDep
+):
     incident = Incident(
         incident_id=data.incident_id,
         title=data.title,
@@ -93,7 +103,8 @@ def create_incident(data: IncidentCreate):
 )
 def update_incident(
     incident_id: int,
-    data: IncidentUpdate
+    data: IncidentUpdate,
+    service: IncidentServiceDep
 ):
     incident = service.update_incident(
         incident_id,
@@ -106,8 +117,10 @@ def update_incident(
     "/incidents/{incident_id}",
     status_code=204
 )
-def delete_incident(incident_id: int):
-
+def delete_incident(
+    incident_id: int,
+    service: IncidentServiceDep
+):
     service.delete_incident(incident_id)
 
     return Response(status_code=204)
