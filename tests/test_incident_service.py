@@ -8,6 +8,12 @@ from backend.repositories.incident_repository import (
     InMemoryIncidentRepository
 )
 
+import pytest
+
+from backend.core.exceptions import (
+    IncidentNotFoundError,
+    DuplicateIncidentError
+)
 
 def test_critical_incident_notification():
 
@@ -36,3 +42,30 @@ def test_critical_incident_notification():
     ai_provider.analyze.assert_called_once_with(
         incident.get_details()
     )
+
+
+def test_incident_not_found():
+
+    service = IncidentService(
+        InMemoryIncidentRepository(),
+        Mock(spec=Notifier),
+        Mock(spec=AIProvider)
+    )
+
+    with pytest.raises(IncidentNotFoundError):
+        service.get_incident(100)
+
+def test_duplicate_incident():
+
+    service = IncidentService(
+        InMemoryIncidentRepository(),
+        Mock(spec=Notifier),
+        Mock(spec=AIProvider)
+    )
+
+    incident = Incident(1, "Database outage", "P1")
+
+    service.create_incident(incident)
+
+    with pytest.raises(DuplicateIncidentError):
+        service.create_incident(incident)

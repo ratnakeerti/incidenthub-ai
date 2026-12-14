@@ -16,12 +16,17 @@ from backend.schemas.incident import (
 
 from fastapi import Response
 from backend.schemas.incident import IncidentUpdate
+from backend.core.exception_handlers import (
+    register_exception_handlers
+)
 
 app = FastAPI(
     title="IncidentHub AI",
     description="AI-powered incident management platform",
     version="1.0.0"
 )
+
+register_exception_handlers(app)
 
 service = IncidentService(
     repository=InMemoryIncidentRepository(),
@@ -47,19 +52,15 @@ def get_incidents():
         for incident in service.get_all_incidents()
     ]
 
-
-@app.get("/incidents/{incident_id}")
+@app.get(
+    "/incidents/{incident_id}",
+    response_model=IncidentResponse
+)
 def get_incident(incident_id: int):
 
-    incident = service.get_incident(incident_id)
-
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Incident not found"
-        )
-
-    return incident.get_details()
+    return service.get_incident(
+        incident_id
+    ).get_details()
 
 @app.get("/info")
 def application_info():
@@ -69,19 +70,12 @@ def application_info():
     }
 
 
-
 @app.post(
     "/incidents",
     response_model=IncidentResponse,
     status_code=201
 )
 def create_incident(data: IncidentCreate):
-
-    if service.get_incident(data.incident_id) is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Incident ID already exists"
-        )
 
     incident = Incident(
         incident_id=data.incident_id,
@@ -106,12 +100,6 @@ def update_incident(
         data.model_dump(exclude_unset=True)
     )
 
-    if incident is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Incident not found"
-        )
-
     return incident.get_details()
 
 @app.delete(
@@ -120,10 +108,6 @@ def update_incident(
 )
 def delete_incident(incident_id: int):
 
-    if not service.delete_incident(incident_id):
-        raise HTTPException(
-            status_code=404,
-            detail="Incident not found"
-        )
+    service.delete_incident(incident_id)
 
     return Response(status_code=204)

@@ -5,6 +5,10 @@ from backend.services.ai_provider import AIProvider
 from backend.repositories.incident_repository import (
     IncidentRepository
 )
+from backend.core.exceptions import (
+    IncidentNotFoundError,
+    DuplicateIncidentError
+)
 
 
 class IncidentService:
@@ -20,7 +24,15 @@ class IncidentService:
         self.ai_provider = ai_provider
 
     def create_incident(self, incident: Incident) -> dict:
+        if self.repository.get_by_id(
+            incident.incident_id
+        ) is not None:
+            raise DuplicateIncidentError(
+                incident.incident_id
+            )
+
         self.repository.save(incident)
+
         return self.process_incident(incident)
 
     def process_incident(self, incident: Incident) -> dict:
@@ -34,8 +46,11 @@ class IncidentService:
             incident.get_details()
         )
 
-    def get_incident(self, incident_id: int) -> Incident | None:
-        return self.repository.get_by_id(incident_id)
+    def get_incident(self, incident_id: int) -> Incident:
+        incident = self.repository.get_by_id(incident_id)
+        if incident is None:
+            raise IncidentNotFoundError(incident_id)
+        return incident
 
     def get_all_incidents(self) -> list[Incident]:
         return self.repository.get_all()
@@ -44,9 +59,9 @@ class IncidentService:
         self,
         incident_id: int,
         updates: dict
-    ) -> Incident | None:
+    ) -> Incident:
 
-        incident = self.repository.get_by_id(incident_id)
+        incident = self.get_incident(incident_id)
 
         if incident is None:
             return None
@@ -72,6 +87,7 @@ class IncidentService:
         return incident
 
 
-    def delete_incident(self, incident_id: int) -> bool:
-        return self.repository.delete(incident_id)
+    def delete_incident(self, incident_id: int) -> None:
+        if not self.repository.delete(incident_id):
+            raise IncidentNotFoundError(incident_id)
 
