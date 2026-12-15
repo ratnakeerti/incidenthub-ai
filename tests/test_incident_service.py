@@ -1,35 +1,20 @@
-from unittest.mock import Mock
-
-from backend.models.incident import Incident
-from backend.services.notification import Notifier
-from backend.services.ai_provider import AIProvider
-from backend.services.incident_service import IncidentService
-from backend.repositories.incident_repository import (
-    InMemoryIncidentRepository
-)
 
 import pytest
 
+from backend.models.incident import Incident
 from backend.core.exceptions import (
     IncidentNotFoundError,
     DuplicateIncidentError
 )
 
-def test_critical_incident_notification():
 
-    repository = InMemoryIncidentRepository()
-    notifier = Mock(spec=Notifier)
-    ai_provider = Mock(spec=AIProvider)
+def test_critical_incident_notification(
+    service, repository, notifier, ai_provider
+):
 
-    ai_provider.analyze.return_value = {
-        "summary": "Database outage"
-    }
-
-    service = IncidentService(
-        repository, notifier, ai_provider
+    incident = Incident(
+        1, "Database outage", "P1"
     )
-
-    incident = Incident(1, "Database outage", "P1")
 
     service.create_incident(incident)
 
@@ -44,26 +29,30 @@ def test_critical_incident_notification():
     )
 
 
-def test_incident_not_found():
+def test_noncritical_incident_notification(
+    service, notifier
+):
 
-    service = IncidentService(
-        InMemoryIncidentRepository(),
-        Mock(spec=Notifier),
-        Mock(spec=AIProvider)
+    incident = Incident(
+        1, "API response delay", "P2"
     )
+
+    service.create_incident(incident)
+
+    notifier.send.assert_not_called()
+
+
+def test_incident_not_found(service):
 
     with pytest.raises(IncidentNotFoundError):
-        service.get_incident(100)
+        service.get_incident(999)
 
-def test_duplicate_incident():
 
-    service = IncidentService(
-        InMemoryIncidentRepository(),
-        Mock(spec=Notifier),
-        Mock(spec=AIProvider)
+def test_duplicate_incident(service):
+
+    incident = Incident(
+        1, "Database outage", "P1"
     )
-
-    incident = Incident(1, "Database outage", "P1")
 
     service.create_incident(incident)
 
