@@ -1,5 +1,6 @@
 
 from fastapi import Depends
+from typing import Annotated
 
 from backend.repositories.incident_repository import (
     IncidentRepository,
@@ -46,3 +47,8 @@ def get_incident_service(
         notifier=notifier,
         ai_provider=ai_provider
     )
+
+IncidentServiceDep = Annotated[
+    IncidentService,
+    Depends(get_incident_service)
+]

@@ -19,7 +19,7 @@ def test_get_incident_not_found():
 
     try:
         with TestClient(app) as client:
-            response = client.get("/incidents/999")
+            response = client.get("/api/v1/incidents/999")
 
         assert response.status_code == 404
 
@@ -31,3 +31,11 @@ def test_get_incident_not_found():
         app.dependency_overrides.pop(
             get_repository, None
         )
+
+def test_health_check():
+
+    with TestClient(app) as client:
+        response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "healthy"}
