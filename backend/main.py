@@ -124,3 +124,20 @@ def delete_incident(
     service.delete_incident(incident_id)
 
     return Response(status_code=204)
+
+
+@app.post("/incidents/{incident_id}/analyze")
+async def analyze_incident(
+    incident_id: int,
+    service: IncidentServiceDep
+):
+    return await service.analyze_incident(
+        incident_id
+    )
+
+
+@app.post("/analysis/incidents")
+async def analyze_all_incidents(
+    service: IncidentServiceDep
+):
+    return await service.analyze_all_incidents()

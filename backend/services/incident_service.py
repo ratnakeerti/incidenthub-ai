@@ -1,4 +1,6 @@
 
+import asyncio
+
 from backend.models.incident import Incident
 from backend.services.notification import Notifier
 from backend.services.ai_provider import AIProvider
@@ -90,4 +92,29 @@ class IncidentService:
     def delete_incident(self, incident_id: int) -> None:
         if not self.repository.delete(incident_id):
             raise IncidentNotFoundError(incident_id)
+
+
+    async def analyze_incident(
+        self, incident_id: int
+    ) -> dict:
+
+        incident = self.get_incident(incident_id)
+
+        return await self.ai_provider.analyze_async(
+            incident.get_details()
+        )
+
+
+    async def analyze_all_incidents(self) -> list[dict]:
+
+        incidents = self.repository.get_all()
+
+        tasks = [
+            self.ai_provider.analyze_async(
+                incident.get_details()
+            )
+            for incident in incidents
+        ]
+
+        return await asyncio.gather(*tasks)
 
