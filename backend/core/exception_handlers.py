@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from backend.core.exceptions import (
     ApplicationError,
+    ConcurrentUpdateError,
     IncidentNotFoundError,
     DuplicateIncidentError
 )
@@ -14,7 +15,8 @@ logger = logging.getLogger(__name__)
 
 ERROR_STATUS_MAP = {
     IncidentNotFoundError: 404,
-    DuplicateIncidentError: 409
+    DuplicateIncidentError: 409,
+    ConcurrentUpdateError: 409
 }
 
 def register_exception_handlers(app: FastAPI):

@@ -8,6 +8,16 @@ from backend.schemas.incident import (
     IncidentResponse,
     IncidentUpdate
 )
+from typing import Annotated
+
+from fastapi import Query
+
+from backend.models.incident_query import IncidentQuery
+
+from backend.schemas.pagination import (
+    IncidentQueryParams,
+    PaginatedIncidentResponse
+)
 
 router = APIRouter(
     prefix="/incidents",
@@ -23,6 +33,21 @@ def get_incidents(service: IncidentServiceDep):
         for incident in service.get_all_incidents()
     ]
 
+
+@router.get(
+    "/search",
+    response_model=PaginatedIncidentResponse
+)
+def search_incidents(
+    params: Annotated[IncidentQueryParams, Query()],
+    service: IncidentServiceDep
+):
+
+    query = IncidentQuery(
+        **params.model_dump()
+    )
+
+    return service.find_incidents(query)
 
 @router.get(
     "/{incident_id}",

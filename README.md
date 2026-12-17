@@ -1,137 +1,133 @@
 
 # IncidentHub AI
 
-An evolving AI-powered incident management platform designed
-to demonstrate enterprise software engineering, scalable
-backend architecture, distributed systems and intelligent
-incident analysis.
-
-![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688)
-![Architecture](https://img.shields.io/badge/Architecture-Layered-blue)
-![Testing](https://img.shields.io/badge/Testing-Pytest-green)
-![Status](https://img.shields.io/badge/Status-In%20Development-orange)
+An AI-oriented incident management platform designed
+using enterprise backend architecture, clean design
+principles and scalable distributed system patterns.
 
 ## Project Overview
 
-IncidentHub AI is designed to streamline incident management,
-automate critical incident notifications and provide
-AI-assisted incident analysis and root cause recommendations.
+IncidentHub AI aims to streamline incident management,
+automate incident analysis, prioritize critical issues
+and provide actionable recommendations using AI.
 
-The project focuses on maintainability, extensibility,
-testability, scalability and production-oriented engineering
-practices.
+The project is being developed incrementally toward
+a production-oriented, cloud-native architecture.
 
 ## Current Features
 
-- REST APIs for incident lifecycle management
-- Incident creation, retrieval, update and deletion
-- Incident severity classification (P1, P2, P3, P4)
-- Incident resolution and reopening
-- Object-oriented domain modelling
-- Pydantic request and response validation
-- Repository and service-layer architecture
-- SOLID principles and dependency injection
-- Centralized domain exception handling
-- Standardized business error responses
-- Modular FastAPI routers
-- API versioning using /api/v1
-- Asynchronous incident analysis
-- Concurrent bulk incident analysis
-- In-memory incident persistence
-- Simulated notification providers
-- Mock AI analysis provider
-- Unit and API integration testing
-- Pytest fixtures, mocking and parametrized tests
-- Code coverage reporting
-- Interactive Swagger API documentation
+- Incident lifecycle management
+- RESTful CRUD APIs
+- Request and response validation
+- Persistent MySQL storage
+- Repository and Unit of Work patterns
+- Database schema migrations using Alembic
+- Transaction management and rollback handling
+- Database-enforced duplicate prevention
+- Optimistic locking for concurrent updates
+- Composite database indexes
+- Connection pooling
+- Pagination, filtering and sorting
+- Dependency injection
+- Centralized exception handling
+- Asynchronous mock AI analysis
+- Mock notification integration
+- Application health and database readiness checks
+- Unit, API and MySQL integration testing
 
 ## Technology Stack
 
 | Category | Technologies |
 |---|---|
-| Language | Python 3.10+ |
-| Backend Framework | FastAPI |
-| ASGI Server | Uvicorn |
-| Data Validation | Pydantic |
-| Concurrency | asyncio |
-| Architecture | Layered Architecture, SOLID |
-| Design Patterns | Repository, Dependency Injection |
-| Testing | pytest, pytest-asyncio, unittest.mock |
-| API Testing | FastAPI TestClient, HTTPX |
-| Code Coverage | pytest-cov |
-| Version Control | Git, GitHub |
+| Language | Python |
+| Backend | FastAPI, Pydantic |
+| Database | MySQL 8.4 |
+| ORM | SQLAlchemy 2.x |
+| Database Driver | PyMySQL |
+| Migrations | Alembic |
+| Infrastructure | Docker Compose |
+| Testing | Pytest, HTTPX, Pytest-Cov |
+| Configuration | Pydantic Settings |
+| API Documentation | Swagger, OpenAPI |
 
-## Architecture
+## Application Architecture
 
 ```mermaid
 flowchart TD
-    A[REST API Client] --> B[FastAPI Application]
-    B --> C[Versioned API Routers]
-    B --> D[Centralized Exception Handlers]
-    C --> E[Dependency Providers]
-    E --> F[Incident Service]
-    F --> G[Domain Models]
-    F --> H[Repository Interface]
-    F --> I[Notification Interface]
-    F --> J[AI Provider Interface]
-    H --> K[In-Memory Repository]
-    I --> L[Simulated Notifications]
-    J --> M[Mock AI Provider]
+    A[REST API Client] --> B[FastAPI Routers]
+    B --> C[Pydantic Validation]
+    C --> D[Incident Service]
+    D --> E[Repository Interface]
+    D --> F[Unit of Work]
+    E --> G[MySQL Repository]
+    G --> H[SQLAlchemy Session]
+    F --> H
+    H --> I[(MySQL)]
+    D --> J[AI Provider Interface]
+    D --> K[Notification Interface]
+    J --> L[Mock AI Provider]
+    K --> M[Mock Notification Provider]
+    N[Alembic] --> I
 ```
 
-### Architectural Principles
+## Architecture Principles
 
+- SOLID principles
 - Separation of concerns
 - Dependency inversion
-- Loose coupling
-- Single responsibility
-- Interface-based abstractions
-- Modular application structure
-- Testability and extensibility
+- Repository Pattern
+- Unit of Work Pattern
+- Data Mapper Pattern
+- Dependency Injection
+- Domain and persistence model separation
+- Request-scoped database sessions
+- Explicit transaction boundaries
 
 ## Project Structure
 
 ```text
 incidenthub-ai/
+├── alembic/
+│   ├── versions/
+│   └── env.py
 ├── backend/
-│   ├── __init__.py
 │   ├── api/
-│   │   ├── __init__.py
 │   │   ├── health.py
 │   │   └── v1/
-│   │       ├── __init__.py
 │   │       ├── router.py
 │   │       ├── incidents.py
 │   │       └── analysis.py
 │   ├── core/
-│   │   ├── __init__.py
+│   │   ├── config.py
 │   │   ├── dependencies.py
 │   │   ├── exceptions.py
 │   │   └── exception_handlers.py
+│   ├── db/
+│   │   ├── models/
+│   │   │   └── incident.py
+│   │   ├── base.py
+│   │   ├── session.py
+│   │   └── unit_of_work.py
 │   ├── models/
-│   │   ├── __init__.py
 │   │   ├── incident.py
-│   │   └── incident_types.py
+│   │   ├── incident_types.py
+│   │   └── incident_query.py
 │   ├── repositories/
-│   │   ├── __init__.py
-│   │   └── incident_repository.py
+│   │   ├── incident_repository.py
+│   │   └── mysql_incident_repository.py
 │   ├── schemas/
-│   │   ├── __init__.py
-│   │   └── incident.py
+│   │   ├── incident.py
+│   │   └── pagination.py
 │   ├── services/
-│   │   ├── __init__.py
 │   │   ├── incident_service.py
 │   │   ├── notification.py
 │   │   └── ai_provider.py
 │   └── main.py
 ├── tests/
-│   ├── conftest.py
-│   ├── test_incident_model.py
-│   ├── test_incident_service.py
-│   ├── test_incident_api.py
-│   └── test_async_analysis.py
+├── .env.example
 ├── .gitignore
+├── alembic.ini
+├── docker-compose.yml
 ├── pytest.ini
 ├── requirements.txt
 └── README.md
@@ -141,18 +137,19 @@ incidenthub-ai/
 
 ### Prerequisites
 
-- Python 3.10 or later
+- Python 3.10+
+- Docker Desktop
+- Docker Compose
 - Git
-- pip
 
-### Clone the Repository
+### Clone Repository
 
 ```bash
 git clone https://github.com/ratnakeerti/incidenthub-ai.git
 cd incidenthub-ai
 ```
 
-### Create a Virtual Environment
+### Create Virtual Environment
 
 ```bash
 python -m venv .venv
@@ -164,7 +161,7 @@ Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 ```
 
-Linux / macOS:
+Linux/macOS:
 
 ```bash
 source .venv/bin/activate
@@ -176,271 +173,288 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-### Start the Application
+### Environment Configuration
+
+Windows:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Linux/macOS:
+
+```bash
+cp .env.example .env
+```
+
+Configure local MySQL credentials in the .env file.
+Never commit real credentials to source control.
+
+### Start MySQL
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+### Apply Database Migrations
+
+```bash
+python -m alembic upgrade head
+python -m alembic check
+```
+
+### Start Application
 
 ```bash
 python -m uvicorn backend.main:app --reload
 ```
 
-Application:
+## API Documentation
 
-http://127.0.0.1:8000
-
-Swagger UI:
-
-http://127.0.0.1:8000/docs
-
-ReDoc:
-
-http://127.0.0.1:8000/redoc
+- Swagger: http://127.0.0.1:8000/docs
+- ReDoc: http://127.0.0.1:8000/redoc
 
 ## API Endpoints
 
-### Application and Health
-
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | / | Application information |
-| GET | /health | Health check |
+| GET | /health | Application health |
+| GET | /health/ready | Database readiness |
+| POST | /api/v1/incidents | Create incident |
+| GET | /api/v1/incidents | List incidents |
+| GET | /api/v1/incidents/search | Paginated search |
+| GET | /api/v1/incidents/{id} | Retrieve incident |
+| PATCH | /api/v1/incidents/{id} | Update incident |
+| DELETE | /api/v1/incidents/{id} | Delete incident |
+| POST | /api/v1/incidents/{id}/analyze | Analyze incident |
+| POST | /api/v1/analysis/incidents | Analyze incidents |
 
-### Incident Management
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | /api/v1/incidents | Retrieve all incidents |
-| POST | /api/v1/incidents | Create an incident |
-| GET | /api/v1/incidents/{id} | Retrieve an incident |
-| PATCH | /api/v1/incidents/{id} | Update an incident |
-| DELETE | /api/v1/incidents/{id} | Delete an incident |
-
-### AI Analysis
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | /api/v1/incidents/{id}/analyze | Analyze an incident |
-| POST | /api/v1/analysis/incidents | Analyze all incidents concurrently |
-
-## Example API Request
-
-### Create an Incident
-
-POST /api/v1/incidents
+### Create Incident
 
 ```json
 {
-    "incident_id": 1,
-    "title": "Database connection failure",
+    "incident_id": 101,
+    "title": "Production database outage",
     "severity": "P1"
 }
 ```
 
-Response: HTTP 201 Created
+### Search Incidents
+
+```http
+GET /api/v1/incidents/search?severity=P1&status=OPEN&page=1&page_size=20
+```
+
+### Pagination Response
 
 ```json
 {
-    "id": 1,
-    "title": "Database connection failure",
-    "severity": "P1",
-    "status": "OPEN"
+    "items": [
+        {
+            "id": 101,
+            "title": "Production database outage",
+            "severity": "P1",
+            "status": "OPEN"
+        }
+    ],
+    "total": 1,
+    "page": 1,
+    "page_size": 20,
+    "total_pages": 1,
+    "has_next": false,
+    "has_previous": false
 }
 ```
 
-### Resolve an Incident
+## Database Design
 
-PATCH /api/v1/incidents/1
+### Incidents Table
 
-```json
-{
-    "status": "RESOLVED"
-}
-```
-
-### Analyze an Incident
-
-POST /api/v1/incidents/1/analyze
-
-Example simulated response:
-
-```json
-{
-    "incident_id": 1,
-    "summary": "Database connection failure",
-    "priority": "P1",
-    "recommendation": "Investigate application logs"
-}
-```
-
-## Exception Handling
-
-Domain-specific exceptions are handled centrally to keep
-business logic independent of HTTP response handling.
-
-Example: HTTP 404 Not Found
-
-```json
-{
-    "success": false,
-    "error": {
-        "code": "INCIDENT_NOT_FOUND",
-        "message": "Incident 999 not found"
-    }
-}
-```
-
-### Supported HTTP Status Codes
-
-| Status Code | Description |
+| Column | Type |
 |---|---|
-| 200 | Successful request |
-| 201 | Resource created |
-| 204 | Resource deleted |
-| 404 | Incident not found |
-| 409 | Duplicate incident |
-| 422 | Request validation failure |
-| 500 | Internal server error |
+| id | BIGINT, Primary Key |
+| title | VARCHAR(200) |
+| description | TEXT, Nullable |
+| severity | VARCHAR(2) |
+| status | VARCHAR(20) |
+| created_at | DATETIME |
+| updated_at | DATETIME |
+| version | INTEGER |
 
-Request validation errors currently use FastAPI's default
-validation response format.
+### Database Indexes
 
-## Testing
+- Primary key on id
+- Composite index on status, severity, created_at
+- Composite index on severity, created_at
+- Secondary index on created_at
 
-The application includes automated tests for domain models,
-service-layer business logic, API integration and
-asynchronous AI analysis.
+### Database Reliability
 
-Testing techniques include:
+- ACID transaction management
+- Explicit commit and rollback
+- Database-enforced uniqueness
+- Optimistic concurrency control
+- Connection pooling
+- Database schema versioning
+- Persistent Docker volumes
 
-- Unit testing
-- API integration testing
-- Dependency overrides
-- Mocking external dependencies
-- Pytest fixtures
-- Parametrized testing
-- Exception testing
-- Asynchronous testing
-- Code coverage reporting
+## Database Migrations
 
-### Run All Tests
+Generate a migration after modifying ORM models:
+
+```bash
+python -m alembic revision --autogenerate -m "description"
+```
+
+Review and apply:
+
+```bash
+python -m alembic upgrade head
+```
+
+Verify:
+
+```bash
+python -m alembic current
+python -m alembic heads
+python -m alembic check
+```
+
+## Automated Testing
+
+### Unit and API Tests
 
 ```bash
 python -m pytest
 ```
 
-### Run Tests with Coverage
+### Database Integration Tests
 
-```bash
-python -m pytest --cov=backend --cov-report=term-missing
+Create a dedicated local test database using
+the MySQL root account:
+
+```sql
+CREATE DATABASE IF NOT EXISTS incidenthub_test;
+
+GRANT ALL PRIVILEGES ON incidenthub_test.*
+TO 'incidenthub_user'@'%';
 ```
 
-### Generate HTML Coverage Report
+Apply migrations to the test database.
 
-```bash
-python -m pytest --cov=backend --cov-report=html
+Windows PowerShell:
+
+```powershell
+$env:MYSQL_DATABASE = "incidenthub_test"
+python -m alembic upgrade head
+Remove-Item Env:MYSQL_DATABASE
 ```
 
-The HTML report is generated in htmlcov/index.html.
+Linux/macOS:
+
+```bash
+MYSQL_DATABASE=incidenthub_test python -m alembic upgrade head
+```
+
+Run database tests:
+
+```bash
+python -m pytest -m database
+```
+
+### Test Coverage
+
+```bash
+python -m pytest -m "database or not database" --cov=backend --cov-report=term-missing
+```
+
+Database tests must only run against the dedicated
+local test database.
 
 ## Development Roadmap
 
 ### Phase 1 - Backend Foundation
 
-- [x] Python object-oriented programming
-- [x] SOLID principles and design patterns
-- [x] Domain modelling
-- [x] Repository and service layers
-- [x] FastAPI integration
-- [x] REST API CRUD operations
-- [x] Pydantic validation
-- [x] Centralized exception handling
-- [x] FastAPI dependency injection
-- [x] Asynchronous programming
-- [x] Modular routers and API versioning
-- [x] Unit and API integration testing
-- [x] Code coverage tooling
+- [x] Python OOP and design patterns
+- [x] FastAPI and REST APIs
+- [x] Request validation
+- [x] Dependency injection
+- [x] Exception handling
+- [x] Automated testing
 
-### Phase 2 - Database and Security
+### Phase 2 - Database Integration
 
-- [ ] MySQL database integration
-- [ ] SQLAlchemy ORM
-- [ ] Alembic database migrations
-- [ ] Database transactions
-- [ ] Connection pooling
-- [ ] Pagination and filtering
+- [x] MySQL and Docker Compose
+- [x] SQLAlchemy ORM
+- [x] Persistent repositories
+- [x] Alembic migrations
+- [x] Transaction management
+- [x] Database indexing
+- [x] Optimistic locking
+- [x] Pagination and filtering
+- [x] Database integration tests
+
+### Phase 3 - Security
+
+- [ ] User management
+- [ ] Password hashing
 - [ ] JWT authentication
 - [ ] Role-based access control
+- [ ] Multi-tenant authorization
+- [ ] API security
+
+### Phase 4 - Distributed Systems
+
 - [ ] Redis caching
+- [ ] Kafka event streaming
+- [ ] Transactional Outbox Pattern
+- [ ] Background workers
+- [ ] Retry and dead-letter queues
+- [ ] Idempotency
 
-### Phase 3 - Distributed Systems
+### Phase 5 - AI Integration
 
-- [ ] Docker containerization
-- [ ] Kafka event-driven architecture
-- [ ] Background processing workers
-- [ ] Retry and dead-letter queue strategies
-- [ ] Idempotent event processing
-- [ ] Transactional outbox pattern
-- [ ] Rate limiting and circuit breakers
+- [ ] LLM provider integration
+- [ ] AI-powered incident summarization
+- [ ] Root cause recommendations
+- [ ] Retrieval-Augmented Generation (RAG)
+- [ ] Agentic AI workflows
+- [ ] AI evaluation and observability
 
-### Phase 4 - Artificial Intelligence
-
-- [ ] Real LLM provider integration
-- [ ] Structured AI responses
-- [ ] AI-assisted incident classification
-- [ ] Root cause analysis recommendations
-- [ ] Prompt engineering
-- [ ] Retrieval-augmented generation (RAG)
-- [ ] AI response evaluation and guardrails
-- [ ] Human-in-the-loop workflows
-
-### Phase 5 - Search and Frontend
+### Phase 6 - Search and Frontend
 
 - [ ] Elasticsearch integration
-- [ ] Incident search and filtering
 - [ ] React and TypeScript dashboard
-- [ ] Incident management interface
-- [ ] AI analysis dashboard
-- [ ] Operational metrics and reporting
+- [ ] Advanced incident search
+- [ ] Real-time notifications
+- [ ] Analytics dashboard
 
-### Phase 6 - Cloud and Production Readiness
+### Phase 7 - Cloud and DevOps
 
-- [ ] GitHub Actions CI/CD
+- [ ] Application containerization
 - [ ] AWS deployment
-- [ ] AWS RDS integration
-- [ ] Structured logging
-- [ ] Monitoring and distributed tracing
-- [ ] Performance and resilience testing
-- [ ] Security scanning
-- [ ] Production deployment documentation
+- [ ] CI/CD pipelines
+- [ ] Infrastructure monitoring
+- [ ] Load and performance testing
 
 ## Current Limitations
 
-- Incident data is stored in memory and is lost on restart.
-- Multiple application workers do not share incident data.
-- AI analysis uses a simulated provider.
-- Notification providers simulate message delivery.
-- Authentication and authorization are not implemented.
-- Duplicate incident checks are not atomic.
-- Bulk AI analysis does not yet enforce concurrency limits.
-- AI analysis results are not persisted.
-- External processing failures are not yet handled through
-  durable background jobs.
-
-These limitations will be addressed in subsequent milestones.
-
-## Project Status
-
-Actively under development as a personal engineering
-portfolio project.
-
-The project follows an incremental development approach,
-starting with a modular backend and progressively
-introducing persistent storage, distributed processing,
-artificial intelligence and cloud-native infrastructure.
+- AI analysis uses a mock provider.
+- Notifications are simulated.
+- Authentication and authorization are pending.
+- Incident IDs are currently client supplied.
+- Cursor-based pagination is not implemented.
+- Legacy list and bulk analysis APIs are unbounded.
+- Optimistic locking protects overlapping server-side
+  transactions, not stale client-side updates.
+- Reliable asynchronous event delivery is pending.
 
 ## Author
 
 Ratnakeerti Patil
 
 Software Engineering | Backend Architecture |
-Distributed Systems | Cloud | AI-Enabled Applications
+Distributed Systems | Cloud | AI Engineering
 
 GitHub: https://github.com/ratnakeerti

@@ -144,3 +144,63 @@ def test_analyze_all_incidents(client):
 
     assert response.status_code == 200
     assert len(response.json()) == 1
+
+
+def test_incident_pagination(client):
+
+    for incident_id in range(1, 6):
+
+        response = client.post(
+            "/api/v1/incidents",
+            json={
+                "incident_id": incident_id,
+                "title": f"Incident {incident_id}",
+                "severity": "P1"
+            }
+        )
+
+        assert response.status_code == 201
+
+    response = client.get(
+        "/api/v1/incidents/search",
+        params={
+            "page": 1,
+            "page_size": 2,
+            "sort_by": "id",
+            "sort_order": "asc"
+        }
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert len(data["items"]) == 2
+
+    assert data["total"] == 5
+
+    assert data["total_pages"] == 3
+
+    assert data["has_next"] is True
+
+    assert data["has_previous"] is False
+
+    assert data["items"][0]["id"] == 1
+
+def test_invalid_page_size(client):
+
+    response = client.get(
+        "/api/v1/incidents/search",
+        params={"page_size": 1000}
+    )
+
+    assert response.status_code == 422
+
+def test_invalid_severity_filter(client):
+
+    response = client.get(
+        "/api/v1/incidents/search",
+        params={"severity": "P5"}
+    )
+
+    assert response.status_code == 422

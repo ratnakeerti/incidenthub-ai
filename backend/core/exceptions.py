@@ -26,3 +26,15 @@ class DuplicateIncidentError(ApplicationError):
         super().__init__(
             f"Incident {incident_id} already exists"
         )
+
+
+class ConcurrentUpdateError(ApplicationError):
+
+    error_code = "CONCURRENT_UPDATE"
+
+    def __init__(self, incident_id: int):
+
+        super().__init__(
+            f"Incident {incident_id} was modified "
+            "by another request. Reload and retry."
+        )

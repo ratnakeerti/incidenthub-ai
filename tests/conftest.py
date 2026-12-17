@@ -17,6 +17,17 @@ from backend.services.notification import Notifier
 from backend.services.ai_provider import AIProvider
 from backend.services.incident_service import IncidentService
 
+from backend.core.dependencies import get_unit_of_work
+from backend.db.unit_of_work import UnitOfWork
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from backend.core.config import get_settings
+
+@pytest.fixture
+def unit_of_work():
+    return Mock(spec=UnitOfWork)
 
 @pytest.fixture
 def repository():
@@ -43,19 +54,29 @@ def ai_provider():
 
     return provider
 
-
 @pytest.fixture
-def service(repository, notifier, ai_provider):
+def service(
+    repository,
+    notifier,
+    ai_provider,
+    unit_of_work
+):
 
     return IncidentService(
         repository=repository,
         notifier=notifier,
-        ai_provider=ai_provider
+        ai_provider=ai_provider,
+        unit_of_work=unit_of_work
     )
 
 
 @pytest.fixture
-def client(repository, notifier, ai_provider):
+def client(
+    repository,
+    notifier,
+    ai_provider,
+    unit_of_work
+):
 
     previous_overrides = app.dependency_overrides.copy()
 
@@ -71,6 +92,10 @@ def client(repository, notifier, ai_provider):
         lambda: ai_provider
     )
 
+    app.dependency_overrides[get_unit_of_work] = (
+        lambda: unit_of_work
+    )
+
     try:
         with TestClient(app) as test_client:
             yield test_client
@@ -78,3 +103,52 @@ def client(repository, notifier, ai_provider):
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
+
+
+@pytest.fixture(scope="session")
+def test_session_factory():
+
+    settings = get_settings()
+
+    test_url = settings.database_url.set(
+        database="incidenthub_test"
+    )
+
+    if test_url.host not in (
+        "localhost", "127.0.0.1"
+    ):
+        raise RuntimeError(
+            "Database tests require local MySQL"
+        )
+
+    engine = create_engine(
+        test_url,
+        pool_pre_ping=True
+    )
+
+    factory = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        expire_on_commit=False
+    )
+
+    try:
+
+        yield factory
+
+    finally:
+
+        engine.dispose()
+
+@pytest.fixture
+def db_session(test_session_factory):
+
+    with test_session_factory() as session:
+
+        try:
+
+            yield session
+
+        finally:
+
+            session.rollback()

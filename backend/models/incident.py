@@ -64,3 +64,5 @@ class Incident:
     @staticmethod
     def is_critical(severity: str) -> bool:
         return severity == "P1"
+
+    
