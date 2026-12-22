@@ -1,18 +1,27 @@
 
-from fastapi import APIRouter, Response
+from typing import Annotated
+
+from fastapi import (
+    APIRouter,
+    Response,
+    Depends,
+    Query
+)
 
 from backend.core.dependencies import IncidentServiceDep
+from backend.core.auth import get_current_user
+
+from backend.core.authorization import require_permission
+
+from backend.models.permission import Permission
 from backend.models.incident import Incident
+from backend.models.incident_query import IncidentQuery
+
 from backend.schemas.incident import (
     IncidentCreate,
     IncidentResponse,
     IncidentUpdate
 )
-from typing import Annotated
-
-from fastapi import Query
-
-from backend.models.incident_query import IncidentQuery
 
 from backend.schemas.pagination import (
     IncidentQueryParams,
@@ -21,11 +30,19 @@ from backend.schemas.pagination import (
 
 router = APIRouter(
     prefix="/incidents",
-    tags=["Incidents"]
+    tags=["Incidents"],
+    dependencies=[Depends(get_current_user)]
 )
 
-
-@router.get("", response_model=list[IncidentResponse])
+@router.get(
+    "",
+    response_model=list[IncidentResponse],
+    dependencies=[
+        Depends(require_permission(
+            Permission.INCIDENT_READ
+        ))
+    ]
+)
 def get_incidents(service: IncidentServiceDep):
 
     return [
@@ -33,44 +50,57 @@ def get_incidents(service: IncidentServiceDep):
         for incident in service.get_all_incidents()
     ]
 
-
 @router.get(
     "/search",
-    response_model=PaginatedIncidentResponse
+    response_model=PaginatedIncidentResponse,
+    dependencies=[
+        Depends(require_permission(
+            Permission.INCIDENT_READ
+        ))
+    ]
 )
 def search_incidents(
     params: Annotated[IncidentQueryParams, Query()],
     service: IncidentServiceDep
 ):
 
-    query = IncidentQuery(
-        **params.model_dump()
-    )
+    query = IncidentQuery(**params.model_dump())
 
     return service.find_incidents(query)
 
 @router.get(
     "/{incident_id}",
-    response_model=IncidentResponse
+    response_model=IncidentResponse,
+    dependencies=[
+        Depends(require_permission(
+            Permission.INCIDENT_READ
+        ))
+    ]
 )
 def get_incident(
     incident_id: int,
     service: IncidentServiceDep
 ):
+
     return service.get_incident(
         incident_id
     ).get_details()
 
-
 @router.post(
     "",
     response_model=IncidentResponse,
-    status_code=201
+    status_code=201,
+    dependencies=[
+        Depends(require_permission(
+            Permission.INCIDENT_CREATE
+        ))
+    ]
 )
 def create_incident(
     data: IncidentCreate,
     service: IncidentServiceDep
 ):
+
     incident = Incident(
         incident_id=data.incident_id,
         title=data.title,
@@ -81,16 +111,21 @@ def create_incident(
 
     return incident.get_details()
 
-
 @router.patch(
     "/{incident_id}",
-    response_model=IncidentResponse
+    response_model=IncidentResponse,
+    dependencies=[
+        Depends(require_permission(
+            Permission.INCIDENT_UPDATE
+        ))
+    ]
 )
 def update_incident(
     incident_id: int,
     data: IncidentUpdate,
     service: IncidentServiceDep
 ):
+
     incident = service.update_incident(
         incident_id,
         data.model_dump(exclude_unset=True)
@@ -98,12 +133,20 @@ def update_incident(
 
     return incident.get_details()
 
-
-@router.delete("/{incident_id}", status_code=204)
+@router.delete(
+    "/{incident_id}",
+    status_code=204,
+    dependencies=[
+        Depends(require_permission(
+            Permission.INCIDENT_DELETE
+        ))
+    ]
+)
 def delete_incident(
     incident_id: int,
     service: IncidentServiceDep
 ):
+
     service.delete_incident(incident_id)
 
     return Response(status_code=204)

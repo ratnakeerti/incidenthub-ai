@@ -19,7 +19,8 @@ def test_optimistic_locking(test_session_factory):
             id=incident_id,
             title="Concurrency test",
             severity="P3",
-            status="OPEN"
+            status="OPEN",
+            organization_id=1
         )
 
         setup.add(incident)

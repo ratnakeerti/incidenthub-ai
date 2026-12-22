@@ -25,6 +25,9 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.core.config import get_settings
 
+from backend.core.auth import get_current_user
+from backend.models.user import User, UserRole
+
 @pytest.fixture
 def unit_of_work():
     return Mock(spec=UnitOfWork)
@@ -95,6 +98,13 @@ def client(
     app.dependency_overrides[get_unit_of_work] = (
         lambda: unit_of_work
     )
+    app.dependency_overrides[get_current_user] = lambda: User(
+        user_id=1,
+        email="test@example.com",
+        full_name="Test Admin",
+        role=UserRole.ADMIN,
+        is_active=True
+    )
 
     try:
         with TestClient(app) as test_client:
@@ -152,3 +162,13 @@ def db_session(test_session_factory):
         finally:
 
             session.rollback()
+
+
+@pytest.fixture(autouse=True)
+def disable_rate_limit(monkeypatch):
+
+    monkeypatch.setattr(
+        get_settings(),
+        "rate_limit_enabled",
+        False
+    )

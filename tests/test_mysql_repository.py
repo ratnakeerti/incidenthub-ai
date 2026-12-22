@@ -16,7 +16,7 @@ pytestmark = pytest.mark.database
 
 def test_insert_and_retrieve(db_session):
 
-    repository = MySQLIncidentRepository(db_session)
+    repository = MySQLIncidentRepository(db_session, organization_id=1)
 
     incident_id = uuid4().int % (2**63 - 1) or 1
 
@@ -38,7 +38,7 @@ def test_insert_and_retrieve(db_session):
 
 def test_duplicate_incident(db_session):
 
-    repository = MySQLIncidentRepository(db_session)
+    repository = MySQLIncidentRepository(db_session, organization_id=1)
 
     incident_id = uuid4().int % (2**63 - 1) or 1
 
@@ -58,7 +58,7 @@ def test_duplicate_incident(db_session):
 
 def test_filter_and_pagination(db_session):
 
-    repository = MySQLIncidentRepository(db_session)
+    repository = MySQLIncidentRepository(db_session, organization_id=1)
 
     for number in range(5):
 
@@ -97,7 +97,7 @@ def test_filter_and_pagination(db_session):
 
 def test_transaction_rollback(db_session):
 
-    repository = MySQLIncidentRepository(db_session)
+    repository = MySQLIncidentRepository(db_session, organization_id=1)
 
     incident_id = uuid4().int % (2**63 - 1) or 1
 

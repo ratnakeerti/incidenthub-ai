@@ -7,7 +7,9 @@ from sqlalchemy import create_engine, pool
 from backend.core.config import get_settings
 from backend.db.base import Base
 from backend.db.models.incident import IncidentModel
-
+from backend.db.models.user import UserModel
+from backend.db.models.refresh_token import RefreshTokenModel
+from backend.db.models.organization import OrganizationModel
 
 config = context.config
 

@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    ForeignKey,
     Integer,
     String,
     DateTime,
@@ -46,6 +47,20 @@ class IncidentModel(Base):
 
         Index(
             "idx_incidents_created_at",
+            "created_at"
+        ),
+
+        Index(
+            "idx_incidents_org_created",
+            "organization_id",
+            "created_at"
+        ),
+
+        Index(
+            "idx_incidents_org_status_severity_created",
+            "organization_id",
+            "status",
+            "severity",
             "created_at"
         ),
     )
@@ -96,6 +111,12 @@ class IncidentModel(Base):
         nullable=False,
         default=1,
         server_default="1"
+    )
+
+    organization_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("organizations.id"),
+        nullable=False
     )
     __mapper_args__ = {
         "version_id_col": version

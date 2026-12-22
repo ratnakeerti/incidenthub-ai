@@ -3,21 +3,36 @@ import logging
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
 
 from backend.core.exceptions import (
     ApplicationError,
-    ConcurrentUpdateError,
     IncidentNotFoundError,
-    DuplicateIncidentError
+    DuplicateIncidentError,
+    ConcurrentUpdateError,
+    DuplicateUserError,
+    InvalidCredentialsError,
+    AuthenticationRequiredError,
+    InvalidRefreshTokenError,
+    PermissionDeniedError
 )
 
+
 logger = logging.getLogger(__name__)
+
 
 ERROR_STATUS_MAP = {
     IncidentNotFoundError: 404,
     DuplicateIncidentError: 409,
-    ConcurrentUpdateError: 409
+    ConcurrentUpdateError: 409,
+    DuplicateUserError: 409,
+    InvalidCredentialsError: 401,
+    AuthenticationRequiredError: 401,
+    InvalidRefreshTokenError: 401,
+    PermissionDeniedError: 403
 }
+
 
 def register_exception_handlers(app: FastAPI):
 
@@ -26,11 +41,14 @@ def register_exception_handlers(app: FastAPI):
         request: Request,
         exc: ApplicationError
     ):
+
         status_code = ERROR_STATUS_MAP.get(
-            type(exc), 500
+            type(exc),
+            500
         )
 
         if status_code == 500:
+
             logger.error(
                 "Unhandled application error",
                 exc_info=exc
@@ -43,9 +61,37 @@ def register_exception_handlers(app: FastAPI):
                 "error": {
                     "code": exc.error_code,
                     "message": (
-                        exc.message if status_code < 500
+                        exc.message
+                        if status_code < 500
                         else "Internal server error"
                     )
                 }
+            },
+            headers=(
+                {"WWW-Authenticate": "Bearer"}
+                if status_code == 401
+                else None
+            )
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request,
+        exc: RequestValidationError
+    ):
+
+        errors = [
+            {
+                "loc": error["loc"],
+                "msg": error["msg"],
+                "type": error["type"]
+            }
+            for error in exc.errors()
+        ]
+
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": jsonable_encoder(errors)
             }
         )

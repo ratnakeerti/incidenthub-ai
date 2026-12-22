@@ -7,6 +7,8 @@ from pydantic_settings import (
 )
 from sqlalchemy.engine import URL
 
+from typing import Literal
+from pydantic import SecretStr, Field
 
 class Settings(BaseSettings):
 
@@ -35,6 +37,47 @@ class Settings(BaseSettings):
             port=self.mysql_port,
             database=self.mysql_database
         )
+
+    jwt_secret_key: SecretStr = Field(min_length=32)
+
+    jwt_algorithm: Literal["HS256"] = "HS256"
+
+    jwt_access_token_expire_minutes: int = Field(
+        default=15,
+        ge=1,
+        le=60
+    )
+
+    jwt_issuer: str = "incidenthub-ai"
+
+    jwt_audience: str = "incidenthub-api"
+    jwt_refresh_token_expire_days: int = Field(
+        default=7,
+        ge=1,
+        le=30
+    )
+
+    cors_allowed_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ]
+
+    rate_limit_enabled: bool = True
+
+    rate_limit_requests: int = Field(
+        default=120,
+        ge=1
+    )
+
+    rate_limit_window_seconds: int = Field(
+        default=60,
+        ge=1
+    )
+
+    auth_rate_limit_requests: int = Field(
+        default=10,
+        ge=1
+    )
 
 
 @lru_cache

@@ -24,24 +24,40 @@ from backend.services.ai_provider import (
     MockAIProvider
 )
 from backend.services.incident_service import IncidentService
+from backend.repositories.user_repository import (
+    UserRepository
+)
 
+from backend.repositories.mysql_user_repository import (
+    MySQLUserRepository
+)
+
+from backend.services.user_service import UserService
+from backend.repositories.refresh_token_repository import (
+    RefreshTokenRepository
+)
+
+from backend.services.session_service import SessionService
+from backend.core.user_dependencies import (
+    get_user_repository,
+    get_unit_of_work
+)
+
+from backend.core.auth import CurrentUserDep
 
 notifier = SlackNotifier()
 ai_provider = MockAIProvider()
 
 
 def get_repository(
+    current_user: CurrentUserDep,
     db: Session = Depends(get_db)
 ) -> IncidentRepository:
 
-    return MySQLIncidentRepository(db)
-
-
-def get_unit_of_work(
-    db: Session = Depends(get_db)
-) -> UnitOfWork:
-
-    return SQLAlchemyUnitOfWork(db)
+    return MySQLIncidentRepository(
+        db=db,
+        organization_id=current_user.organization_id
+    )
 
 
 def get_notifier() -> Notifier:
@@ -70,4 +86,62 @@ def get_incident_service(
 IncidentServiceDep = Annotated[
     IncidentService,
     Depends(get_incident_service)
+]
+
+
+
+def get_refresh_token_repository(
+    db: Session = Depends(get_db)
+) -> RefreshTokenRepository:
+
+    return RefreshTokenRepository(db)
+
+
+def get_session_service(
+    repository: RefreshTokenRepository = Depends(
+        get_refresh_token_repository
+    ),
+    user_repository: UserRepository = Depends(
+        get_user_repository
+    ),
+    unit_of_work: UnitOfWork = Depends(
+        get_unit_of_work
+    )
+) -> SessionService:
+
+    return SessionService(
+        repository=repository,
+        user_repository=user_repository,
+        unit_of_work=unit_of_work
+    )
+
+
+SessionServiceDep = Annotated[
+    SessionService,
+    Depends(get_session_service)
+]
+
+
+def get_user_service(
+    repository: UserRepository = Depends(
+        get_user_repository
+    ),
+    unit_of_work: UnitOfWork = Depends(
+        get_unit_of_work
+    ),
+    session_service: SessionService = Depends(
+        get_session_service
+    )
+) -> UserService:
+
+    return UserService(
+        repository=repository,
+        unit_of_work=unit_of_work,
+        session_service=session_service
+    )
+
+
+UserServiceDep = Annotated[
+    UserService,
+    Depends(get_user_service)
 ]

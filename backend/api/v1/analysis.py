@@ -4,9 +4,20 @@ import asyncio
 from fastapi import APIRouter
 
 from backend.core.dependencies import IncidentServiceDep
+from fastapi import Depends
+from backend.core.auth import get_current_user
+from backend.core.authorization import require_permission
+from backend.models.permission import Permission
 
-
-router = APIRouter(tags=["AI Analysis"])
+router = APIRouter(
+    tags=["AI Analysis"],
+    dependencies=[
+        Depends(get_current_user),
+        Depends(require_permission(
+            Permission.INCIDENT_ANALYZE
+        ))
+    ]
+)
 
 
 @router.post("/incidents/{incident_id}/analyze")

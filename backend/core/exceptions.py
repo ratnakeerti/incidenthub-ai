@@ -38,3 +38,52 @@ class ConcurrentUpdateError(ApplicationError):
             f"Incident {incident_id} was modified "
             "by another request. Reload and retry."
         )
+
+class DuplicateUserError(ApplicationError):
+
+    error_code = "DUPLICATE_USER"
+
+    def __init__(self):
+
+        super().__init__(
+            "A user with this email already exists"
+        )
+
+class InvalidCredentialsError(ApplicationError):
+
+    error_code = "INVALID_CREDENTIALS"
+
+    def __init__(self):
+
+        super().__init__(
+            "Invalid email or password"
+        )
+
+class AuthenticationRequiredError(ApplicationError):
+    error_code = "AUTHENTICATION_REQUIRED"
+
+    def __init__(self):
+
+        super().__init__(
+            "Invalid or expired access token"
+        )
+
+class InvalidRefreshTokenError(ApplicationError):
+
+    error_code = "INVALID_REFRESH_TOKEN"
+
+    def __init__(self):
+
+        super().__init__(
+            "Invalid or expired refresh token"
+        )
+
+
+class PermissionDeniedError(ApplicationError):
+
+    error_code = "PERMISSION_DENIED"
+    def __init__(self):
+
+        super().__init__(
+            "You do not have permission to perform this action"
+        )

@@ -20,9 +20,18 @@ from backend.models.incident_query import IncidentQuery
 
 class MySQLIncidentRepository(IncidentRepository):
 
-    def __init__(self, db: Session):
+    def __init__(
+        self,
+        db: Session,
+        organization_id: int
+    ):
+
+        if organization_id <= 0:
+            raise ValueError("Invalid organization ID")
+
         self.db = db
-        self._loaded_models: dict[int, IncidentModel] = {}
+        self.organization_id = organization_id
+        self._loaded_models = {}
 
     @staticmethod
     def _to_domain(model: IncidentModel) -> Incident:
@@ -38,42 +47,44 @@ class MySQLIncidentRepository(IncidentRepository):
 
         return incident
 
-    def add(self, incident: Incident) -> None:
+    def _scoped_query(self):
+        return select(IncidentModel).where(
+            IncidentModel.organization_id
+            == self.organization_id
+        )
 
+    def add(self, incident: Incident) -> None:
         model = IncidentModel(
             id=incident.incident_id,
             title=incident.title,
             severity=incident.severity,
-            status=incident.status
+            status=incident.status,
+            organization_id=self.organization_id
         )
 
         self.db.add(model)
-
         try:
             self.db.flush()
 
         except IntegrityError as exc:
-
             error_code = getattr(
                 exc.orig, "args", (None,)
             )[0]
-
             if error_code == 1062:
                 raise DuplicateIncidentError(
                     incident.incident_id
                 ) from exc
-
             raise
 
     def save(self, incident: Incident) -> None:
-
         model = self._loaded_models.get(
             incident.incident_id
         )
         if model is None:
-            model = self.db.get(
-                IncidentModel,
-                incident.incident_id
+            model = self.db.scalar(
+                self._scoped_query().where(
+                    IncidentModel.id == incident_id
+                )
             )
 
         model.title = incident.title
@@ -84,31 +95,26 @@ class MySQLIncidentRepository(IncidentRepository):
             self.db.flush()
 
         except StaleDataError as exc:
-
             raise ConcurrentUpdateError(
                 incident.incident_id
             ) from exc
 
     def get_by_id(
-        self, incident_id: int
+        self,
+        incident_id: int
     ) -> Incident | None:
-
-        model = self.db.get(
-            IncidentModel,
-            incident_id
+        stmt = self._scoped_query().where(
+            IncidentModel.id == incident_id
         )
-
+        model = self.db.scalar(stmt)
         if model is None:
             return None
-
         self._loaded_models[incident_id] = model
-
         return self._to_domain(model)
-
 
     def get_all(self) -> list[Incident]:
 
-        stmt = select(IncidentModel).order_by(
+        stmt = self._scoped_query().order_by(
             IncidentModel.id
         )
 
@@ -121,34 +127,33 @@ class MySQLIncidentRepository(IncidentRepository):
 
     
     def delete(self, incident_id: int) -> bool:
-
-        model = self.db.get(
-            IncidentModel,
-            incident_id
+        model = self.db.scalar(
+        self._scoped_query().where(
+            IncidentModel.id == incident_id
         )
+    )
 
         if model is None:
             return False
-
         self.db.delete(model)
 
         try:
             self.db.flush()
 
         except StaleDataError as exc:
-
             raise ConcurrentUpdateError(
                 incident_id
             ) from exc
-
         return True
 
     
     def find(
         self, query: IncidentQuery
     ) -> tuple[list[Incident], int]:
-
-        conditions = []
+        conditions = [
+            IncidentModel.organization_id
+            == self.organization_id
+        ]
 
         if query.severity is not None:
 
