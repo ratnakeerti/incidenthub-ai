@@ -44,6 +44,11 @@ from backend.core.user_dependencies import (
 )
 
 from backend.core.auth import CurrentUserDep
+import os
+from functools import lru_cache
+
+from backend.core.redis_client import get_redis_client
+from backend.services.cache_service import CacheService
 
 notifier = SlackNotifier()
 ai_provider = MockAIProvider()
@@ -68,18 +73,31 @@ def get_ai_provider() -> AIProvider:
     return ai_provider
 
 
+@lru_cache(maxsize=1)
+def get_cache_service() -> CacheService:
+
+    return CacheService(
+        redis_client=get_redis_client(),
+        default_ttl=int(
+            os.getenv("CACHE_TTL_SECONDS", "300")
+        ),
+    )
+
+
 def get_incident_service(
     repository: IncidentRepository = Depends(get_repository),
     notifier: Notifier = Depends(get_notifier),
     ai_provider: AIProvider = Depends(get_ai_provider),
-    unit_of_work: UnitOfWork = Depends(get_unit_of_work)
+    unit_of_work: UnitOfWork = Depends(get_unit_of_work),
+    cache_service: CacheService = Depends(get_cache_service),
 ) -> IncidentService:
 
     return IncidentService(
         repository=repository,
         notifier=notifier,
         ai_provider=ai_provider,
-        unit_of_work=unit_of_work
+        unit_of_work=unit_of_work,
+        cache_service=cache_service
     )
 
 

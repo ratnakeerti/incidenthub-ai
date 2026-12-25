@@ -13,6 +13,11 @@ from backend.core.exceptions import (
     DuplicateIncidentError
 )
 from backend.models.incident_query import IncidentQuery
+from pydantic import ValidationError
+
+from backend.core.cache_keys import CacheKeys
+from backend.schemas.incident import IncidentResponse
+from backend.services.cache_service import CacheService
 
 class IncidentService:
 
@@ -21,12 +26,14 @@ class IncidentService:
         repository: IncidentRepository,
         notifier: Notifier,
         ai_provider: AIProvider,
-        unit_of_work: UnitOfWork
+        unit_of_work: UnitOfWork,
+        cache_service: CacheService | None = None
     ):
         self.repository = repository
         self.notifier = notifier
         self.ai_provider = ai_provider
         self.unit_of_work = unit_of_work
+        self.cache_service = cache_service
 
     def create_incident(self, incident: Incident) -> dict:
 
@@ -85,7 +92,13 @@ class IncidentService:
 
             self.repository.save(incident)
             self.unit_of_work.commit()
-
+            if self.cache_service is not None:
+                self.cache_service.delete(
+                    CacheKeys.incident(
+                        organization_id=self.repository.organization_id,
+                        incident_id=incident_id,
+                    )
+                )
             return incident
 
         except Exception:
@@ -100,6 +113,13 @@ class IncidentService:
                 raise IncidentNotFoundError(incident_id)
 
             self.unit_of_work.commit()
+            if self.cache_service is not None:
+                self.cache_service.delete(
+                    CacheKeys.incident(
+                        organization_id=self.repository.organization_id,
+                        incident_id=incident_id,
+                    )
+                )
 
         except Exception:
             self.unit_of_work.rollback()
@@ -166,3 +186,56 @@ class IncidentService:
         finally:
 
             self.unit_of_work.rollback()
+
+    def get_cached_incident(
+        self,
+        incident_id: int,
+        organization_id: int,
+    ) -> IncidentResponse | None:
+
+        if organization_id != self.repository.organization_id:
+            return None
+        cache_key = CacheKeys.incident(
+            organization_id=organization_id,
+            incident_id=incident_id,
+        )
+
+        # Step 1: Check Redis
+        if self.cache_service is not None:
+
+            cached_data = self.cache_service.get(cache_key)
+
+            if cached_data is not None:
+                try:
+                    response = IncidentResponse.model_validate(cached_data)
+                    if response.id == incident_id:
+                        return response
+                except ValidationError:
+                    pass
+
+                # Invalid or mismatched cached data: discard and reload.
+                self.cache_service.delete(cache_key)
+
+        # Step 2: Retrieve from MySQL
+        incident = self.repository.get_by_id(
+            incident_id
+        )
+
+        if incident is None:
+            return None
+
+        # The repository already enforces organization scope.
+        # Incident has incident_id, not id or organization_id.
+        response = IncidentResponse.model_validate(
+            incident.get_details()
+        )
+
+        # Step 3: Populate Redis
+        if self.cache_service is not None:
+
+            self.cache_service.set(
+                key=cache_key,
+                value=response.model_dump(mode="json"),
+            )
+
+        return response

@@ -3,12 +3,15 @@ import pytest
 
 from unittest.mock import Mock
 from fastapi.testclient import TestClient
+from redis import Redis
+from backend.services.cache_service import CacheService
 
 from backend.main import app
 from backend.core.dependencies import (
     get_repository,
     get_notifier,
-    get_ai_provider
+    get_ai_provider,
+    get_cache_service,
 )
 from backend.repositories.incident_repository import (
     InMemoryIncidentRepository
@@ -34,7 +37,7 @@ def unit_of_work():
 
 @pytest.fixture
 def repository():
-    return InMemoryIncidentRepository()
+    return InMemoryIncidentRepository(organization_id=1)
 
 
 @pytest.fixture
@@ -74,15 +77,43 @@ def service(
 
 
 @pytest.fixture
+def cache_redis():
+    # Each test gets its own Redis-like storage. Never contact live Redis.
+    values: dict[str, str] = {}
+    redis_client = Mock(spec=Redis)
+
+    def set_value(key, value, *, ex):
+        values[key] = value
+        return True
+
+    def delete_value(key):
+        return int(values.pop(key, None) is not None)
+
+    redis_client.get.side_effect = values.get
+    redis_client.set.side_effect = set_value
+    redis_client.delete.side_effect = delete_value
+    return redis_client
+
+
+@pytest.fixture
+def cache_service(cache_redis):
+    return CacheService(redis_client=cache_redis, default_ttl=300)
+
+
+@pytest.fixture
 def client(
     repository,
     notifier,
     ai_provider,
-    unit_of_work
+    unit_of_work,
+    cache_service,
 ):
 
     previous_overrides = app.dependency_overrides.copy()
 
+    app.dependency_overrides[get_cache_service] = (
+        lambda: cache_service
+    )
     app.dependency_overrides[get_repository] = (
         lambda: repository
     )
@@ -103,7 +134,8 @@ def client(
         email="test@example.com",
         full_name="Test Admin",
         role=UserRole.ADMIN,
-        is_active=True
+        is_active=True,
+        organization_id=repository.organization_id,
     )
 
     try:

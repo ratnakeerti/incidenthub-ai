@@ -9,7 +9,8 @@ from fastapi import (
 )
 
 from backend.core.dependencies import IncidentServiceDep
-from backend.core.auth import get_current_user
+from backend.core.auth import get_current_user, CurrentUserDep
+from backend.core.exceptions import IncidentNotFoundError
 
 from backend.core.authorization import require_permission
 
@@ -79,12 +80,18 @@ def search_incidents(
 )
 def get_incident(
     incident_id: int,
-    service: IncidentServiceDep
+    service: IncidentServiceDep,
+    current_user: CurrentUserDep,
 ):
+    incident = service.get_cached_incident(
+        incident_id=incident_id,
+        organization_id=current_user.organization_id,
+    )
 
-    return service.get_incident(
-        incident_id
-    ).get_details()
+    if incident is None:
+        raise IncidentNotFoundError(incident_id)
+
+    return incident
 
 @router.post(
     "",

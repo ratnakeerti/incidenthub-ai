@@ -7,6 +7,9 @@ from backend.models.incident_query import IncidentQuery
 
 class IncidentRepository(ABC):
 
+    # Repositories are scoped to an organization.
+    organization_id: int
+
     @abstractmethod
     def add(self, incident: Incident) -> None:
         pass
@@ -38,8 +41,12 @@ class IncidentRepository(ABC):
 
 class InMemoryIncidentRepository(IncidentRepository):
 
-    def __init__(self):
-        self._incidents = {}
+    def __init__(self, organization_id: int = 1):
+        if organization_id <= 0:
+            raise ValueError("Invalid organization ID")
+
+        self.organization_id = organization_id
+        self._incidents: dict[int, Incident] = {}
 
     def add(self, incident: Incident) -> None:
 
