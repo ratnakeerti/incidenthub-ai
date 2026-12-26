@@ -62,7 +62,16 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173"
     ]
 
+    # Redis command budgets and circuit breaker tuning.
+    redis_connect_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
+    redis_socket_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
+    redis_max_connections: int = Field(default=20, ge=1, le=1000)
+    redis_breaker_failure_threshold: int = Field(default=3, ge=1, le=100)
+    redis_breaker_recovery_seconds: float = Field(default=10, gt=0, le=300, allow_inf_nan=False)
+
     rate_limit_enabled: bool = True
+    # Opt in after starting Redis; preserve existing single-process mode.
+    rate_limit_backend: Literal["memory", "redis"] = "memory"
 
     rate_limit_requests: int = Field(
         default=120,
@@ -78,6 +87,9 @@ class Settings(BaseSettings):
         default=10,
         ge=1
     )
+
+    rate_limit_user_requests: int = Field(default=60, ge=1)
+    rate_limit_organization_requests: int = Field(default=600, ge=1)
 
 
 @lru_cache

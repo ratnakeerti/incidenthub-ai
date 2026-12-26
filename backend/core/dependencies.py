@@ -38,12 +38,20 @@ from backend.repositories.refresh_token_repository import (
 )
 
 from backend.services.session_service import SessionService
+from backend.services.session_revocation_cache import SessionRevocationCache
 from backend.core.user_dependencies import (
     get_user_repository,
-    get_unit_of_work
+    get_unit_of_work,
+    get_refresh_token_repository,
+    get_session_revocation_cache
 )
 
 from backend.core.auth import CurrentUserDep
+import os
+from functools import lru_cache
+
+from backend.core.redis_client import get_resilient_redis_client
+from backend.services.cache_service import CacheService
 
 notifier = SlackNotifier()
 ai_provider = MockAIProvider()
@@ -68,18 +76,34 @@ def get_ai_provider() -> AIProvider:
     return ai_provider
 
 
+@lru_cache(maxsize=1)
+def get_cache_service() -> CacheService:
+
+    return CacheService(
+        redis_client=get_resilient_redis_client("incident_cache"),
+        default_ttl=int(
+            os.getenv("CACHE_TTL_SECONDS", "300")
+        ),
+        ttl_jitter_seconds=int(
+            os.getenv("CACHE_TTL_JITTER_SECONDS", "30")
+        ),
+    )
+
+
 def get_incident_service(
     repository: IncidentRepository = Depends(get_repository),
     notifier: Notifier = Depends(get_notifier),
     ai_provider: AIProvider = Depends(get_ai_provider),
-    unit_of_work: UnitOfWork = Depends(get_unit_of_work)
+    unit_of_work: UnitOfWork = Depends(get_unit_of_work),
+    cache_service: CacheService = Depends(get_cache_service),
 ) -> IncidentService:
 
     return IncidentService(
         repository=repository,
         notifier=notifier,
         ai_provider=ai_provider,
-        unit_of_work=unit_of_work
+        unit_of_work=unit_of_work,
+        cache_service=cache_service
     )
 
 
@@ -88,13 +112,6 @@ IncidentServiceDep = Annotated[
     Depends(get_incident_service)
 ]
 
-
-
-def get_refresh_token_repository(
-    db: Session = Depends(get_db)
-) -> RefreshTokenRepository:
-
-    return RefreshTokenRepository(db)
 
 
 def get_session_service(
@@ -106,13 +123,17 @@ def get_session_service(
     ),
     unit_of_work: UnitOfWork = Depends(
         get_unit_of_work
-    )
+    ),
+    revocation_cache: SessionRevocationCache = Depends(
+        get_session_revocation_cache
+    ),
 ) -> SessionService:
 
     return SessionService(
         repository=repository,
         user_repository=user_repository,
-        unit_of_work=unit_of_work
+        unit_of_work=unit_of_work,
+        revocation_cache=revocation_cache,
     )
 
 

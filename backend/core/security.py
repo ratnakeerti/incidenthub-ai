@@ -24,13 +24,13 @@ def verify_password(
 
 
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
 
 from backend.core.config import get_settings
 
-def create_access_token(user_id: int) -> str:
+def create_access_token(user_id: int, session_id: str) -> str:
 
     settings = get_settings()
 
@@ -48,6 +48,7 @@ def create_access_token(user_id: int) -> str:
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
         "jti": str(uuid4()),
+        "sid": session_id,
         "type": "access"
     }
 
@@ -70,7 +71,7 @@ def decode_access_token(token: str) -> dict:
         options={
             "require": [
                 "sub", "iat", "nbf", "exp",
-                "iss", "aud", "jti", "type"
+                "iss", "aud", "jti", "sid", "type"
             ]
         }
     )
@@ -93,6 +94,17 @@ def decode_access_token(token: str) -> dict:
         raise jwt.InvalidTokenError(
             "Invalid token subject"
         )
+
+    # Match the existing UUID4 refresh-token family identifiers.
+    session_id = payload["sid"]
+    try:
+        if not isinstance(session_id, str):
+            raise ValueError("Invalid session ID")
+        parsed = UUID(session_id)
+        if parsed.version != 4 or str(parsed) != session_id:
+            raise ValueError("Invalid session ID")
+    except (ValueError, AttributeError):
+        raise jwt.InvalidTokenError("Invalid session ID") from None
 
     return payload
 

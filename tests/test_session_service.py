@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from backend.services.session_service import SessionService
+from backend.services.session_revocation_cache import SessionRevocationCache
 
 from backend.repositories.refresh_token_repository import (
     RefreshTokenRepository
@@ -35,7 +36,8 @@ def session_service():
     service = SessionService(
         repository,
         user_repository,
-        uow
+        uow,
+        Mock(spec=SessionRevocationCache),
     )
 
     return service, repository, user_repository, uow
@@ -66,7 +68,7 @@ def test_refresh_rotation(session_service):
 
     token = Mock(
         user_id=101,
-        family_id="test-family",
+        family_id="11111111-1111-4111-8111-111111111111",
         revoked_at=None,
         expires_at=(
             datetime.now(timezone.utc)
@@ -89,7 +91,7 @@ def test_refresh_rotation(session_service):
 
     arguments = repository.add.call_args.kwargs
 
-    assert arguments["family_id"] == "test-family"
+    assert arguments["family_id"] == "11111111-1111-4111-8111-111111111111"
 
     assert arguments["expires_at"] == token.expires_at
 
@@ -103,8 +105,10 @@ def test_revoked_token_reuse(session_service):
     service, repository, _, uow = session_service
 
     repository.get_for_update.return_value = Mock(
-        family_id="test-family",
-        revoked_at=datetime.now(timezone.utc)
+        family_id="11111111-1111-4111-8111-111111111111",
+        revoked_at=datetime.now(timezone.utc),
+        user_id=101,
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     )
 
     with pytest.raises(InvalidRefreshTokenError):
@@ -138,7 +142,9 @@ def test_logout(session_service):
     service, repository, _, uow = session_service
 
     repository.get_for_update.return_value = Mock(
-        family_id="test-family"
+        family_id="11111111-1111-4111-8111-111111111111",
+        user_id=101,
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     )
 
     service.logout("refresh-token")
@@ -146,3 +152,30 @@ def test_logout(session_service):
     repository.revoke_family.assert_called_once()
 
     uow.commit.assert_called_once()
+
+
+def test_logout_commit_failure_does_not_write_cache(session_service):
+    service, repository, _, uow = session_service
+    repository.get_for_update.return_value = Mock(
+        user_id=101, family_id="11111111-1111-4111-8111-111111111111",
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)
+    )
+    uow.commit.side_effect = RuntimeError("commit failed")
+    with pytest.raises(RuntimeError):
+        service.logout("refresh-token")
+    uow.rollback.assert_called_once()
+    service.revocation_cache.mark_revoked.assert_not_called()
+
+
+def test_reuse_commit_failure_does_not_write_cache(session_service):
+    service, repository, _, uow = session_service
+    repository.get_for_update.return_value = Mock(
+        user_id=101, family_id="11111111-1111-4111-8111-111111111111",
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
+        revoked_at=datetime.now(timezone.utc),
+    )
+    uow.commit.side_effect = RuntimeError("commit failed")
+    with pytest.raises(RuntimeError):
+        service.refresh("reused-token")
+    uow.rollback.assert_called_once()
+    service.revocation_cache.mark_revoked.assert_not_called()

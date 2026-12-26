@@ -13,7 +13,7 @@ from backend.core.security import (
 
 def test_create_access_token():
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     assert isinstance(token, str)
 
@@ -21,7 +21,7 @@ def test_create_access_token():
 
 def test_decode_access_token():
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     payload = decode_access_token(token)
 
@@ -33,7 +33,7 @@ def test_decode_access_token():
 
 def test_invalid_signature():
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     header, payload, signature = token.split(".")
 
@@ -54,7 +54,7 @@ def test_expired_token():
 
     settings = get_settings()
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     payload = decode_access_token(token)
 
@@ -78,8 +78,8 @@ def test_expired_token():
 
 def test_unique_token_identifier():
 
-    token1 = create_access_token(101)
+    token1 = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
-    token2 = create_access_token(101)
+    token2 = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     assert token1 != token2
