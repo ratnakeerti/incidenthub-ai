@@ -6,6 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import app
+from backend.core.user_dependencies import (
+    get_refresh_token_repository, get_session_revocation_cache,
+)
+from backend.repositories.refresh_token_repository import RefreshTokenRepository
+from backend.services.session_revocation_cache import SessionRevocationCache
 
 from backend.models.user import User, UserRole
 
@@ -51,6 +56,13 @@ def auth_client():
         get_unit_of_work
     ] = lambda: unit_of_work
 
+    sessions = Mock(spec=RefreshTokenRepository)
+    sessions.has_active_session.return_value = True
+    revocations = Mock(spec=SessionRevocationCache)
+    revocations.is_revoked.return_value = False
+    app.dependency_overrides[get_refresh_token_repository] = lambda: sessions
+    app.dependency_overrides[get_session_revocation_cache] = lambda: revocations
+
     try:
 
         with TestClient(app) as client:
@@ -70,7 +82,7 @@ def test_authenticated_user(auth_client):
 
     client, repository = auth_client
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     response = client.get(
         "/api/v1/auth/me",
@@ -121,7 +133,7 @@ def test_inactive_user(auth_client):
 
     repository.get_by_id.return_value.is_active = False
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     response = client.get(
         "/api/v1/auth/me",
@@ -139,7 +151,7 @@ def test_deleted_user(auth_client):
 
     repository.get_by_id.return_value = None
 
-    token = create_access_token(101)
+    token = create_access_token(101, "11111111-1111-4111-8111-111111111111")
 
     response = client.get(
         "/api/v1/auth/me",

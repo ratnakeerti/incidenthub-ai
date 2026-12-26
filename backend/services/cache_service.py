@@ -5,6 +5,7 @@ from typing import Any
 
 from redis import Redis
 from redis.exceptions import RedisError
+from backend.core.redis_resilience import CircuitOpenError, ResilientRedis
 
 
 logger = logging.getLogger(__name__)
@@ -14,7 +15,7 @@ class CacheService:
 
     def __init__(
         self,
-        redis_client: Redis,
+        redis_client: Redis | ResilientRedis,
         default_ttl: int = 300,
         ttl_jitter_seconds: int = 0,
     ) -> None:
@@ -55,6 +56,10 @@ class CacheService:
 
             return result
 
+        except CircuitOpenError:
+            logger.debug("Incident cache read short-circuited")
+            return None
+
         except (RedisError, ValueError):
             logger.warning(
                 "Cache read failed: %s",
@@ -83,6 +88,10 @@ class CacheService:
             if result:
                 logger.debug("Cache SET: %s, ttl=%s", key, expiration)
             return result
+
+        except CircuitOpenError:
+            logger.debug("Incident cache fill short-circuited")
+            return False
 
         except (RedisError, TypeError, ValueError):
             logger.warning(

@@ -198,6 +198,7 @@ def db_session(test_session_factory):
 
 @pytest.fixture(autouse=True)
 def disable_rate_limit(monkeypatch):
+    monkeypatch.setattr(get_settings(), "rate_limit_backend", "memory")
 
     monkeypatch.setattr(
         get_settings(),

@@ -147,3 +147,31 @@ def test_failed_commit_does_not_invalidate_cache(
 
     cache_redis.delete.assert_not_called()
     unit_of_work.rollback.assert_called_once()
+
+
+def test_open_cache_circuit_preserves_db_and_retries_after_cooldown(
+    client, cache_service, cache_redis, monkeypatch
+):
+    from backend.core.redis_resilience import RedisCircuitBreaker, ResilientRedis
+
+    now = [0.0]
+    breaker = RedisCircuitBreaker("incident_cache", 1, 10, lambda: now[0])
+    cache_service.redis = ResilientRedis(cache_redis, breaker)
+    expected = create_incident(client)
+    real_get = cache_redis.get.side_effect
+    cache_redis.get.side_effect = ConnectionError("offline")
+    for _ in range(3):
+        response = client.get(f"{BASE_URL}/101")
+        assert response.status_code == 200
+        assert response.json() == expected
+    cache_redis.get.assert_called_once()
+    cache_redis.set.assert_not_called()
+
+    # Continue attempting invalidation during cooldown.
+    assert client.patch(f"{BASE_URL}/101", json={"status": "RESOLVED"}).status_code == 200
+    assert cache_redis.delete.call_count == 2
+    cache_redis.get.side_effect = real_get
+    now[0] = 10
+    assert client.get(f"{BASE_URL}/101").json()["status"] == "RESOLVED"
+    assert breaker.snapshot().state == "closed"
+    cache_redis.set.assert_called_once()

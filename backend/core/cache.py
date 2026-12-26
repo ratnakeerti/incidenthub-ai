@@ -4,6 +4,7 @@ from typing import Any
 
 from redis import Redis
 from redis.exceptions import RedisError
+from backend.core.redis_resilience import CircuitOpenError, ResilientRedis
 
 
 logger = logging.getLogger(__name__)
@@ -11,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 class RedisCache:
 
-    def __init__(self, client: Redis):
+    def __init__(self, client: Redis | ResilientRedis):
         self._client = client
 
     def get(self, key: str) -> dict[str, Any] | None:
@@ -31,6 +32,8 @@ class RedisCache:
             logger.debug("Cache HIT: %s", key)
             return data
 
+        except CircuitOpenError:
+            return None
         except (RedisError, ValueError) as exc:
             logger.warning("Cache read failed: %s", exc)
             return None
@@ -54,6 +57,8 @@ class RedisCache:
                 )
             )
 
+        except CircuitOpenError:
+            return False
         except (RedisError, TypeError, ValueError) as exc:
             logger.warning("Cache write failed: %s", exc)
             return False
@@ -67,6 +72,6 @@ class RedisCache:
             return False
 
 def get_cache() -> RedisCache:
-    from backend.core.redis_client import get_redis_client
+    from backend.core.redis_client import get_resilient_redis_client
 
-    return RedisCache(get_redis_client())
+    return RedisCache(get_resilient_redis_client("incident_cache"))

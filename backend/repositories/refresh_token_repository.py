@@ -1,7 +1,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.orm import Session
 
 from backend.db.models.refresh_token import (
@@ -49,6 +49,21 @@ class RefreshTokenRepository:
         )
 
         return self.db.scalar(stmt)
+
+    def has_active_session(
+        self,
+        user_id: int,
+        family_id: str,
+        now: datetime,
+    ) -> bool:
+        # Read from the authoritative primary database, not a lagging replica.
+        stmt = select(exists().where(
+            RefreshTokenModel.user_id == user_id,
+            RefreshTokenModel.family_id == family_id,
+            RefreshTokenModel.revoked_at.is_(None),
+            RefreshTokenModel.expires_at > now,
+        ))
+        return self.db.scalar(stmt) is True
 
     def revoke(
         self,

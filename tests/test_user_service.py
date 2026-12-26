@@ -32,7 +32,7 @@ def user_service():
     session_service = Mock(spec=SessionService)
 
     session_service.create_session.return_value = {
-        "access_token": create_access_token(101),
+        "access_token": create_access_token(101, "11111111-1111-4111-8111-111111111111"),
         "refresh_token": "mock-refresh-token",
         "token_type": "bearer",
         "expires_in": 900

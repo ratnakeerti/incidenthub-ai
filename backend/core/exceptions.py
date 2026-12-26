@@ -87,3 +87,18 @@ class PermissionDeniedError(ApplicationError):
         super().__init__(
             "You do not have permission to perform this action"
         )
+
+class RateLimitExceededError(ApplicationError):
+    error_code = "RATE_LIMIT_EXCEEDED"
+
+    def __init__(self, retry_after: int):
+        self.retry_after = max(1, retry_after)
+        super().__init__("Too many requests")
+
+
+class RateLimitUnavailableError(ApplicationError):
+    error_code = "RATE_LIMIT_UNAVAILABLE"
+
+    def __init__(self):
+        self.retry_after = 1
+        super().__init__("Rate limiter temporarily unavailable")

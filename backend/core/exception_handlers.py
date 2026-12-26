@@ -15,7 +15,9 @@ from backend.core.exceptions import (
     InvalidCredentialsError,
     AuthenticationRequiredError,
     InvalidRefreshTokenError,
-    PermissionDeniedError
+    PermissionDeniedError,
+    RateLimitExceededError,
+    RateLimitUnavailableError,
 )
 
 
@@ -34,6 +36,21 @@ ERROR_STATUS_MAP = {
 }
 
 
+def rate_limit_error_response(
+    exc: RateLimitExceededError | RateLimitUnavailableError,
+) -> JSONResponse:
+    """Same response shape for middleware and authenticated dependencies."""
+    status = 429 if isinstance(exc, RateLimitExceededError) else 503
+    return JSONResponse(
+        status_code=status,
+        content={
+            "success": False,
+            "error": {"code": exc.error_code, "message": exc.message},
+        },
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
 def register_exception_handlers(app: FastAPI):
 
     @app.exception_handler(ApplicationError)
@@ -41,6 +58,9 @@ def register_exception_handlers(app: FastAPI):
         request: Request,
         exc: ApplicationError
     ):
+
+        if isinstance(exc, (RateLimitExceededError, RateLimitUnavailableError)):
+            return rate_limit_error_response(exc)
 
         status_code = ERROR_STATUS_MAP.get(
             type(exc),
