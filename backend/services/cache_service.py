@@ -1,5 +1,6 @@
 import json
 import logging
+from random import randint
 from typing import Any
 
 from redis import Redis
@@ -15,13 +16,29 @@ class CacheService:
         self,
         redis_client: Redis,
         default_ttl: int = 300,
+        ttl_jitter_seconds: int = 0,
     ) -> None:
 
         if default_ttl <= 0:
             raise ValueError("TTL must be positive")
 
+        if ttl_jitter_seconds < 0:
+            raise ValueError("TTL jitter must not be negative")
+
         self.redis = redis_client
         self.default_ttl = default_ttl
+        self.ttl_jitter_seconds = ttl_jitter_seconds
+
+    def _resolve_ttl(self, ttl: int | None) -> int:
+        if ttl is not None:
+            if ttl <= 0:
+                raise ValueError("TTL must be positive")
+            return ttl
+
+        # Downward jitter: never exceed the configured default TTL.
+        # Clamp the jitter so expiration always stays positive.
+        spread = min(self.ttl_jitter_seconds, self.default_ttl - 1)
+        return self.default_ttl - randint(0, spread) if spread else self.default_ttl
 
     def get(self, key: str) -> Any | None:
 
@@ -53,23 +70,19 @@ class CacheService:
         ttl: int | None = None,
     ) -> bool:
 
-        expiration = (
-            self.default_ttl
-            if ttl is None
-            else ttl
-        )
-
-        if expiration <= 0:
-            raise ValueError("TTL must be positive")
+        expiration = self._resolve_ttl(ttl)
 
         try:
-            return bool(
+            result = bool(
                 self.redis.set(
                     key,
                     json.dumps(value),
                     ex=expiration,
                 )
             )
+            if result:
+                logger.debug("Cache SET: %s, ttl=%s", key, expiration)
+            return result
 
         except (RedisError, TypeError, ValueError):
             logger.warning(

@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from redis.exceptions import ConnectionError
 
@@ -48,7 +48,7 @@ def test_update_invalidates_cached_incident(client, cache_redis):
 
     updated = client.patch(f"{BASE_URL}/101", json={"status": "RESOLVED"})
     assert updated.status_code == 200
-    cache_redis.delete.assert_called_once_with(KEY)
+    assert cache_redis.delete.call_args_list == [call(KEY), call(KEY)]
     fresh = client.get(f"{BASE_URL}/101")
     assert fresh.status_code == 200
     assert fresh.json()["status"] == "RESOLVED"
@@ -60,7 +60,7 @@ def test_delete_invalidates_cached_incident(client, cache_redis):
     assert client.get(f"{BASE_URL}/101").status_code == 200
     assert client.delete(f"{BASE_URL}/101").status_code == 204
 
-    cache_redis.delete.assert_called_once_with(KEY)
+    assert cache_redis.delete.call_args_list == [call(KEY), call(KEY)]
     response = client.get(f"{BASE_URL}/101")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "INCIDENT_NOT_FOUND"

@@ -81,6 +81,9 @@ def get_cache_service() -> CacheService:
         default_ttl=int(
             os.getenv("CACHE_TTL_SECONDS", "300")
         ),
+        ttl_jitter_seconds=int(
+            os.getenv("CACHE_TTL_JITTER_SECONDS", "30")
+        ),
     )
 
 
