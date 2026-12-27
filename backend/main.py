@@ -18,15 +18,22 @@ from backend.middleware.rate_limit import (
 from backend.middleware.request_logging import (
     RequestLoggingMiddleware
 )
+from backend.api.v1.background_jobs import (
+    router as background_jobs_router,
+)
 
 app = FastAPI(
     title="IncidentHub AI",
     description="AI-powered multi-tenant incident management platform",
-    version="0.3.0"
+    version="0.4.0"
 )
 
 
 register_exception_handlers(app)
+app.include_router(
+    background_jobs_router,
+    prefix="/api/v1",
+)
 
 app.include_router(health_router)
 

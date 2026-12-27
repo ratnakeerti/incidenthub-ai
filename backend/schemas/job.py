@@ -1,0 +1,29 @@
+
+from datetime import datetime
+from enum import Enum
+from uuid import UUID
+
+from pydantic import BaseModel
+
+
+class JobStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class JobAcceptedResponse(BaseModel):
+    job_id: UUID
+    status: JobStatus
+    status_url: str
+
+
+class JobResponse(BaseModel):
+    job_id: UUID
+    status: JobStatus
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    result: str | None = None
+    error: str | None = None
