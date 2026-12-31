@@ -93,15 +93,9 @@ def submit_job(response: Response):
 def get_queue_depth():
 
     try:
-
-        return {
-            "pending_messages": (
-                job_service.queue_size()
-            )
-        }
+        return job_service.queue_metrics()
 
     except RedisError as exc:
-
         raise HTTPException(
             status_code=503,
             detail="Job queue unavailable",

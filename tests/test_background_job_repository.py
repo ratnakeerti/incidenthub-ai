@@ -1,4 +1,5 @@
 
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -179,6 +180,57 @@ def test_list_pending_jobs(repository):
 
     assert len(pending_jobs) == 1
     assert pending_jobs[0].job_id == second.job_id
+
+
+def test_schedule_retry(repository):
+
+    job = create_job(repository)
+    repository.claim(job.job_id)
+
+    retry_at = datetime.now(timezone.utc).replace(
+        tzinfo=None
+    ) + timedelta(seconds=30)
+
+    assert repository.schedule_retry(
+        job_id=job.job_id,
+        error="Temporary failure",
+        next_retry_at=retry_at,
+    )
+
+    stored_job = repository.get(job.job_id)
+
+    assert stored_job.status == JobStatus.RETRY_SCHEDULED
+    assert stored_job.error == "Temporary failure"
+    assert stored_job.next_retry_at == retry_at.replace(
+        tzinfo=timezone.utc
+    )
+
+
+def test_list_due_retries(repository):
+
+    due_job = create_job(repository)
+    future_job = create_job(repository)
+    repository.claim(due_job.job_id)
+    repository.claim(future_job.job_id)
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    assert repository.schedule_retry(
+        job_id=due_job.job_id,
+        error="Due failure",
+        next_retry_at=now - timedelta(seconds=1),
+    )
+    assert repository.schedule_retry(
+        job_id=future_job.job_id,
+        error="Future failure",
+        next_retry_at=now + timedelta(seconds=30),
+    )
+
+    due_retries = repository.list_due_retries()
+
+    assert [job.job_id for job in due_retries] == [
+        due_job.job_id
+    ]
 
 
 def test_fail_confirmed_submission(repository):

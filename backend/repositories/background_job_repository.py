@@ -44,18 +44,24 @@ class BackgroundJobRepository:
             updated_at=as_utc(job.updated_at),
             started_at=as_utc(job.started_at),
             completed_at=as_utc(job.completed_at),
+            attempt_count=job.attempt_count,
+            max_attempts=job.max_attempts,
+            next_retry_at=as_utc(job.next_retry_at),
         )
 
     def create(
         self,
         job_id: UUID,
         job_type: JobType,
+        max_attempts: int = 4,
     ) -> PersistentJobResponse:
 
         job = BackgroundJob(
             job_id=str(job_id),
             job_type=job_type.value,
             status=JobStatus.PENDING.value,
+            attempt_count=0,
+            max_attempts=max_attempts,
         )
 
         self._session.add(job)
@@ -106,14 +112,35 @@ class BackgroundJobRepository:
 
         return result.rowcount == 1
 
+    
     def claim(self, job_id: UUID) -> bool:
 
-        return self._transition(
-            job_id,
-            expected_status=JobStatus.PENDING,
-            new_status=JobStatus.RUNNING,
-            started_at=utc_now(),
+        statement = (
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.job_id == str(job_id),
+                BackgroundJob.status
+                == JobStatus.PENDING.value,
+                BackgroundJob.attempt_count
+                < BackgroundJob.max_attempts,
+            )
+            .values(
+                status=JobStatus.RUNNING.value,
+                attempt_count=(
+                    BackgroundJob.attempt_count + 1
+                ),
+                started_at=utc_now(),
+                updated_at=utc_now(),
+                next_retry_at=None,
+            )
         )
+
+        result = self._session.execute(
+            statement
+        )
+
+        return result.rowcount == 1
+
 
     def complete(
         self,
@@ -128,6 +155,7 @@ class BackgroundJobRepository:
             result=result,
             error=None,
             completed_at=utc_now(),
+            next_retry_at=None,
         )
 
     def fail(
@@ -143,6 +171,7 @@ class BackgroundJobRepository:
             error=error,
             result=None,
             completed_at=utc_now(),
+            next_retry_at=None,
         )
 
     def fail_submission(
@@ -172,6 +201,77 @@ class BackgroundJobRepository:
             )
             .order_by(
                 BackgroundJob.created_at,
+                BackgroundJob.job_id,
+            )
+            .limit(limit)
+        )
+
+        jobs = self._session.scalars(
+            statement
+        ).all()
+
+        return [
+            self._to_response(job)
+            for job in jobs
+        ]
+
+    def schedule_retry(
+        self,
+        job_id: UUID,
+        error: str,
+        next_retry_at: datetime,
+    ) -> bool:
+
+        return self._transition(
+            job_id,
+            expected_status=JobStatus.RUNNING,
+            new_status=JobStatus.RETRY_SCHEDULED,
+            error=error,
+            next_retry_at=next_retry_at,
+        )
+
+    def make_retry_pending(
+        self,
+        job_id: UUID,
+    ) -> bool:
+
+        statement = (
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.job_id == str(job_id),
+                BackgroundJob.status
+                == JobStatus.RETRY_SCHEDULED.value,
+                BackgroundJob.next_retry_at
+                <= utc_now(),
+            )
+            .values(
+                status=JobStatus.PENDING.value,
+                updated_at=utc_now(),
+                next_retry_at=None,
+            )
+        )
+
+        result = self._session.execute(
+            statement
+        )
+
+        return result.rowcount == 1
+
+    def list_due_retries(
+        self,
+        limit: int = 100,
+    ) -> list[PersistentJobResponse]:
+
+        statement = (
+            select(BackgroundJob)
+            .where(
+                BackgroundJob.status
+                == JobStatus.RETRY_SCHEDULED.value,
+                BackgroundJob.next_retry_at
+                <= utc_now(),
+            )
+            .order_by(
+                BackgroundJob.next_retry_at,
                 BackgroundJob.job_id,
             )
             .limit(limit)

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 class JobStatus(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
+    RETRY_SCHEDULED = "retry_scheduled"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -41,3 +42,8 @@ class JobMessage(BaseModel):
 class PersistentJobResponse(JobResponse):
     job_type: JobType
     updated_at: datetime
+
+    attempt_count: int = 0
+    max_attempts: int = 4
+
+    next_retry_at: datetime | None = None

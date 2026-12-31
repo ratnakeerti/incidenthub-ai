@@ -19,7 +19,14 @@ from backend.services.persistent_job_service import (
     PERSISTENT_QUEUE_KEY,
     PersistentJobService,
 )
+from backend.services.retry_policy import (
+    PermanentJobError,
+    RetryableJobError,
+)
 
+from backend.services.retry_job_queue import (
+    DEAD_LETTER_QUEUE_KEY,
+)
 
 @pytest.fixture
 def job_service():
@@ -221,3 +228,148 @@ def test_status_retrieval_without_redis(
     assert stored_job is not None
 
     redis_client.get.assert_not_called()
+
+
+
+def test_retryable_failure_schedules_retry(
+    job_service,
+    monkeypatch,
+):
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    message = get_published_message(
+        redis_client
+    )
+
+    def fail_temporarily(job):
+
+        raise RetryableJobError(
+            "Provider unavailable"
+        )
+
+    monkeypatch.setattr(
+        service,
+        "_execute",
+        fail_temporarily,
+    )
+
+    assert not service.process_job(message)
+
+    stored_job = service.get_job(
+        job.job_id
+    )
+
+    assert (
+        stored_job.status
+        == JobStatus.RETRY_SCHEDULED
+    )
+
+    assert stored_job.attempt_count == 1
+    assert stored_job.next_retry_at is not None
+
+    redis_client.zadd.assert_called_once()
+
+
+def test_permanent_failure_goes_to_dlq(
+    job_service,
+    monkeypatch,
+):
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    message = get_published_message(
+        redis_client
+    )
+
+    def fail_permanently(job):
+
+        raise PermanentJobError(
+            "Invalid input"
+        )
+
+    monkeypatch.setattr(
+        service,
+        "_execute",
+        fail_permanently,
+    )
+
+    assert not service.process_job(message)
+
+    stored_job = service.get_job(
+        job.job_id
+    )
+
+    assert stored_job.status == JobStatus.FAILED
+    assert stored_job.attempt_count == 1
+
+    key, _ = (
+        redis_client.lpush.call_args.args
+    )
+
+    assert key == DEAD_LETTER_QUEUE_KEY
+
+    redis_client.zadd.assert_not_called()
+
+
+def test_success_increments_attempt_count(
+    job_service,
+    monkeypatch,
+):
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    message = get_published_message(
+        redis_client
+    )
+
+    monkeypatch.setattr(
+        service,
+        "_execute",
+        lambda job: "Completed",
+    )
+
+    assert service.process_job(message)
+
+    stored_job = service.get_job(
+        job.job_id
+    )
+
+    assert stored_job.attempt_count == 1
+    assert stored_job.status == JobStatus.COMPLETED
+
+
+def test_duplicate_does_not_increment_attempt(
+    job_service,
+    monkeypatch,
+):
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    message = get_published_message(
+        redis_client
+    )
+
+    monkeypatch.setattr(
+        service,
+        "_execute",
+        lambda job: "Completed",
+    )
+
+    assert service.process_job(message)
+
+    assert not service.process_job(message)
+
+    stored_job = service.get_job(
+        job.job_id
+    )
+
+    assert stored_job.attempt_count == 1

@@ -8,9 +8,8 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-
 from backend.db.base import Base
-
+from sqlalchemy import Integer, text
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(
@@ -27,6 +26,11 @@ class BackgroundJob(Base):
             "ix_background_jobs_status_created_at",
             "status",
             "created_at",
+        ),
+        Index(
+            "ix_background_jobs_status_next_retry_at",
+            "status",
+            "next_retry_at",
         ),
     )
 
@@ -78,3 +82,25 @@ class BackgroundJob(Base):
         DateTime,
         nullable=True,
     )
+
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+
+    max_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=4,
+        server_default=text("4"),
+    )
+
+    next_retry_at: Mapped[datetime | None] = (
+        mapped_column(
+            DateTime,
+            nullable=True,
+        )
+    )
+

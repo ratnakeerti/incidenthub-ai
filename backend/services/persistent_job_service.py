@@ -15,7 +15,21 @@ from backend.schemas.job import (
     JobType,
     PersistentJobResponse,
 )
+from datetime import (
+    datetime,
+    timedelta,
+    timezone,
+)
 
+from backend.services.retry_policy import (
+    PermanentJobError,
+    RetryPolicy,
+    RetryableJobError,
+)
+
+from backend.services.retry_job_queue import (
+    RetryJobQueue,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +54,18 @@ class PersistentJobService:
         self,
         session_factory,
         redis_client: Redis,
+        retry_policy: RetryPolicy | None = None,
     ):
         self._session_factory = session_factory
         self._redis = redis_client
+
+        self._retry_policy = (
+            retry_policy or RetryPolicy()
+        )
+
+        self._retry_queue = RetryJobQueue(
+            redis_client
+        )
 
     def submit_job(self) -> PersistentJobResponse:
 
@@ -59,6 +82,7 @@ class PersistentJobService:
                 job = repository.create(
                     job_id=job_id,
                     job_type=JobType.INCIDENT_ANALYSIS,
+                    max_attempts=self._retry_policy.max_attempts,
                 )
 
         message = JobMessage(
@@ -105,13 +129,15 @@ class PersistentJobService:
 
             return repository.get(job_id)
 
+    
     def _execute(
         self,
         job: PersistentJobResponse,
     ) -> str:
 
         if job.job_type != JobType.INCIDENT_ANALYSIS:
-            raise ValueError(
+
+            raise PermanentJobError(
                 "Unsupported job type"
             )
 
@@ -121,6 +147,7 @@ class PersistentJobService:
         return (
             "Persistent incident analysis completed"
         )
+
 
     def process_job(
         self,
@@ -162,33 +189,40 @@ class PersistentJobService:
 
             result = self._execute(job)
 
-        except Exception:
+        except Exception as exc:
 
             logger.exception(
                 "Job execution failed: %s",
                 job_id,
             )
 
-            # Transaction 3A: persist failure.
-            with self._session_factory() as session:
-                with session.begin():
-
-                    repository = BackgroundJobRepository(
-                        session
-                    )
-
-                    updated = repository.fail(
-                        job_id,
-                        error="Background processing failed",
-                    )
-
-            if not updated:
-                logger.warning(
-                    "Failure transition rejected: %s",
-                    job_id,
-                )
+            self._handle_execution_failure(
+                job,
+                exc,
+            )
 
             return False
+
+            # # Transaction 3A: persist failure.
+            # with self._session_factory() as session:
+            #     with session.begin():
+
+            #         repository = BackgroundJobRepository(
+            #             session
+            #         )
+
+            #         updated = repository.fail(
+            #             job_id,
+            #             error="Background processing failed",
+            #         )
+
+            # if not updated:
+            #     logger.warning(
+            #         "Failure transition rejected: %s",
+            #         job_id,
+            #     )
+
+            # return False
 
         # Transaction 3B: persist success.
         with self._session_factory() as session:
@@ -221,3 +255,145 @@ class PersistentJobService:
         return self._redis.llen(
             PERSISTENT_QUEUE_KEY
         )
+
+
+    def _handle_execution_failure(
+        self,
+        job: PersistentJobResponse,
+        error: Exception,
+    ) -> None:
+
+        retryable = self._retry_policy.should_retry(
+            error=error,
+            attempt_count=job.attempt_count,
+            max_attempts=job.max_attempts,
+        )
+
+        if retryable:
+
+            delay = (
+                self._retry_policy.calculate_delay(
+                    job.attempt_count
+                )
+            )
+
+            retry_at = (
+                datetime.now(timezone.utc)
+                + timedelta(seconds=delay)
+            )
+
+            # Match the MySQL DATETIME precision.
+            # Round up to avoid scheduling early.
+            if retry_at.microsecond:
+                retry_at = (
+                    retry_at + timedelta(seconds=1)
+                ).replace(microsecond=0)
+
+            with self._session_factory() as session:
+                with session.begin():
+
+                    repository = BackgroundJobRepository(
+                        session
+                    )
+
+                    updated = repository.schedule_retry(
+                        job_id=job.job_id,
+                        error="Temporary processing failure",
+                        next_retry_at=retry_at.replace(
+                            tzinfo=None
+                        ),
+                    )
+
+            if not updated:
+                return
+
+            message = JobMessage(
+                job_id=job.job_id,
+                job_type=job.job_type,
+                created_at=job.created_at,
+            )
+
+            try:
+
+                self._retry_queue.schedule(
+                    message,
+                    retry_at,
+                )
+
+            except RedisError:
+
+                logger.exception(
+                    "Retry saved in MySQL but "
+                    "Redis scheduling failed: %s",
+                    job.job_id,
+                )
+
+            logger.info(
+                "Retry scheduled: job=%s attempt=%s "
+                "retry_at=%s",
+                job.job_id,
+                job.attempt_count,
+                retry_at,
+            )
+
+            return
+
+        # Permanent failure or attempts exhausted.
+        error_message = (
+            "Temporary processing failure; "
+            "maximum attempts exhausted"
+            if isinstance(error, RetryableJobError)
+            else "Background processing failed"
+        )
+
+        with self._session_factory() as session:
+            with session.begin():
+
+                repository = BackgroundJobRepository(
+                    session
+                )
+
+                updated = repository.fail(
+                    job_id=job.job_id,
+                    error=error_message,
+                )
+
+                failed_job = (
+                    repository.get(job.job_id)
+                    if updated
+                    else None
+                )
+
+        if failed_job is None:
+            return
+
+        try:
+
+            self._retry_queue.publish_dead_letter(
+                failed_job
+            )
+
+        except RedisError:
+
+            logger.exception(
+                "Failed job persisted but DLQ "
+                "publication failed: %s",
+                job.job_id,
+            )
+
+        logger.error(
+            "Job permanently failed: %s",
+            job.job_id,
+        )
+
+    def queue_metrics(self) -> dict[str, int]:
+
+        return {
+            "pending_messages": self.queue_size(),
+            "delayed_messages": (
+                self._retry_queue.delayed_count()
+            ),
+            "dead_letter_messages": (
+                self._retry_queue.dead_letter_count()
+            ),
+        }
