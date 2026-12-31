@@ -48,6 +48,14 @@ from backend.services.retry_job_queue import (
 from sqlalchemy import func, select
 
 from backend.db.models.job_outbox import JobOutbox
+from backend.schemas.ai_analysis import (
+    IncidentAnalysisRequest,
+    demo_incident,
+)
+from backend.services.ai.base import AIProvider
+from backend.services.ai.mock_provider import (
+    MockAIProvider,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +81,7 @@ class PersistentJobService:
         session_factory,
         redis_client: Redis,
         retry_policy: RetryPolicy | None = None,
+        ai_provider: AIProvider | None = None,
     ):
         self._session_factory = session_factory
         self._redis = redis_client
@@ -92,24 +101,41 @@ class PersistentJobService:
         )[:128]
 
         self._lease_seconds = 60
+        self._ai_provider = (
+            ai_provider
+            if ai_provider is not None
+            else MockAIProvider()
+        )
 
     
     def submit_job(
         self,
         idempotency_key: str | None = None,
-    ) -> PersistentJobResponse:
+        incident: IncidentAnalysisRequest | None = None,
+    ):
 
-        key = normalize_idempotency_key(
+        incident = (
+            incident
+            if incident is not None
+            else demo_incident()
+        )
+
+        normalized_key = normalize_idempotency_key(
             idempotency_key
         )
 
-        key_hash = hash_idempotency_key(key)
+        key_hash = hash_idempotency_key(
+            normalized_key
+        )
 
         job_type = JobType.INCIDENT_ANALYSIS
 
         fingerprint = generate_request_fingerprint(
             {
                 "job_type": job_type.value,
+                "incident": incident.model_dump(
+                    mode="json"
+                ),
             }
         )
 
@@ -121,6 +147,7 @@ class PersistentJobService:
             )
 
             if existing is not None:
+
                 return existing
 
         job_id = uuid4()
@@ -128,14 +155,11 @@ class PersistentJobService:
         try:
 
             with self._session_factory() as session:
+
                 with session.begin():
 
-                    repository = BackgroundJobRepository(
-                        session
-                    )
-
-                    outbox = JobOutboxRepository(
-                        session
+                    repository = (
+                        BackgroundJobRepository(session)
                     )
 
                     job = repository.create(
@@ -146,6 +170,9 @@ class PersistentJobService:
                         ),
                         idempotency_key_hash=key_hash,
                         request_fingerprint=fingerprint,
+                        input_payload=(
+                            incident.model_dump_json()
+                        ),
                     )
 
                     message = JobMessage(
@@ -154,7 +181,9 @@ class PersistentJobService:
                         created_at=job.created_at,
                     )
 
-                    outbox.create(message)
+                    JobOutboxRepository(
+                        session
+                    ).create(message)
 
             return job
 
@@ -168,6 +197,7 @@ class PersistentJobService:
                 )
 
                 if existing is not None:
+
                     return existing
 
             raise
@@ -189,22 +219,21 @@ class PersistentJobService:
     
     def _execute(
         self,
-        job: PersistentJobResponse,
+        job: ClaimedJob,
     ) -> str:
-
         if job.job_type != JobType.INCIDENT_ANALYSIS:
-
             raise PermanentJobError(
                 "Unsupported job type"
             )
-
-        # Simulate external AI processing.
-        time.sleep(10)
-
-        return (
-            "Persistent incident analysis completed"
+        incident = job.incident_input
+        if incident is None:
+            raise PermanentJobError(
+                "Incident analysis input is missing"
+            )
+        result = self._ai_provider.analyze_incident(
+            incident
         )
-
+        return result.model_dump_json()
 
     
     def process_job(

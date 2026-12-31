@@ -27,6 +27,13 @@ from backend.services.retry_job_queue import (
     DEAD_LETTER_QUEUE_KEY,
 )
 from backend.db.models.job_outbox import JobOutbox
+from backend.schemas.ai_analysis import (
+    AIAnalysisExecutionResult,
+    demo_incident,
+)
+from backend.services.idempotency import (
+    IdempotencyConflictError,
+)
 
 @pytest.fixture
 def job_service():
@@ -552,3 +559,112 @@ def test_expired_execution_recovery(job_service):
             )
 
     assert service.get_job(job.job_id).result == "Recovered"
+
+def test_ai_incident_analysis(job_service):
+
+    service, _ = job_service
+
+    incident = demo_incident()
+
+    job = service.submit_job(
+        incident=incident
+    )
+
+    message = get_outbox_message(
+        service,
+        job.job_id,
+    )
+
+    assert service.process_job(message)
+
+    stored_job = service.get_job(
+        job.job_id
+    )
+
+    assert stored_job.status == JobStatus.COMPLETED
+
+    result = (
+        AIAnalysisExecutionResult.model_validate_json(
+            stored_job.result
+        )
+    )
+
+    assert result.provider == "mock"
+
+    assert result.analysis.requires_human_review
+
+    assert (
+        result.analysis.suggested_severity
+        == incident.severity
+    )
+
+def test_incident_input_persisted(job_service):
+
+    service, _ = job_service
+
+    incident = demo_incident()
+
+    job = service.submit_job(
+        incident=incident
+    )
+
+    with service._session_factory() as session:
+
+        stored_job = session.get(
+            BackgroundJob,
+            str(job.job_id),
+        )
+
+        assert stored_job.input_payload is not None
+
+        assert (
+            stored_job.input_payload
+            == incident.model_dump_json()
+        )
+
+def test_incident_idempotency_conflict(job_service):
+
+    service, _ = job_service
+
+    incident = demo_incident()
+
+    service.submit_job(
+        idempotency_key="incident-conflict",
+        incident=incident,
+    )
+
+    changed_incident = incident.model_copy(
+        update={
+            "title": "Different incident title",
+        }
+    )
+
+    with pytest.raises(IdempotencyConflictError):
+
+        service.submit_job(
+            idempotency_key="incident-conflict",
+            incident=changed_incident,
+        )
+
+def test_incident_input_not_in_outbox(job_service):
+
+    service, _ = job_service
+
+    incident = demo_incident()
+
+    job = service.submit_job(
+        incident=incident
+    )
+
+    message = get_outbox_message(
+        service,
+        job.job_id,
+    )
+
+    payload = message.model_dump_json()
+
+    assert incident.description not in payload
+
+    assert incident.title not in payload
+
+    assert message.job_id == job.job_id

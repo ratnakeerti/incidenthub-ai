@@ -152,63 +152,63 @@ class RetryScheduler:
         return promoted
 
 
-    def run_scheduler() -> None:
+def run_scheduler() -> None:
 
-        redis_client = create_redis_client()
+    redis_client = create_redis_client()
 
-        scheduler = RetryScheduler(
-            session_factory=SessionLocal,
-            redis_client=redis_client,
+    scheduler = RetryScheduler(
+        session_factory=SessionLocal,
+        redis_client=redis_client,
+    )
+
+    logger.info("Retry scheduler started")
+
+    next_recovery = 0.0
+
+    try:
+
+        while True:
+
+            try:
+
+                now = time.monotonic()
+
+                if now >= next_recovery:
+
+                    scheduler.recover_due_retries()
+
+                    next_recovery = now + 5
+
+                scheduler.promote_due_jobs()
+
+                time.sleep(1)
+
+            except (RedisError, SQLAlchemyError):
+
+                logger.exception(
+                    "Retry scheduler dependency failure"
+                )
+
+                time.sleep(3)
+
+            except Exception:
+
+                logger.exception(
+                    "Unexpected scheduler failure"
+                )
+
+                time.sleep(3)
+
+    except KeyboardInterrupt:
+
+        logger.info(
+            "Retry scheduler shutdown requested"
         )
 
-        logger.info("Retry scheduler started")
+    finally:
 
-        next_recovery = 0.0
-
-        try:
-
-            while True:
-
-                try:
-
-                    now = time.monotonic()
-
-                    if now >= next_recovery:
-
-                        scheduler.recover_due_retries()
-
-                        next_recovery = now + 5
-
-                    scheduler.promote_due_jobs()
-
-                    time.sleep(1)
-
-                except (RedisError, SQLAlchemyError):
-
-                    logger.exception(
-                        "Retry scheduler dependency failure"
-                    )
-
-                    time.sleep(3)
-
-                except Exception:
-
-                    logger.exception(
-                        "Unexpected scheduler failure"
-                    )
-
-                    time.sleep(3)
-
-        except KeyboardInterrupt:
-
-            logger.info(
-                "Retry scheduler shutdown requested"
-            )
-
-        finally:
-
-            redis_client.close()
+        redis_client.close()
 
 
-    if __name__ == "__main__":
-        run_scheduler()
+if __name__ == "__main__":
+    run_scheduler()

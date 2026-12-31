@@ -154,3 +154,8 @@ class BackgroundJob(Base):
         )
     )
 
+    input_payload: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+

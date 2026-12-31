@@ -4,7 +4,9 @@ from enum import Enum
 from uuid import UUID
 
 from pydantic import BaseModel
-
+from backend.schemas.ai_analysis import (
+    IncidentAnalysisRequest,
+)
 
 class JobStatus(str, Enum):
     PENDING = "pending"
@@ -51,5 +53,9 @@ class PersistentJobResponse(JobResponse):
 class ClaimedJob(PersistentJobResponse):
 
     worker_id: str
+
     execution_token: str
+
     lease_expires_at: datetime
+
+    incident_input: IncidentAnalysisRequest | None = None

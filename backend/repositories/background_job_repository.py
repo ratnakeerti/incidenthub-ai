@@ -20,6 +20,9 @@ from uuid import uuid4
 from sqlalchemy import or_
 
 from backend.schemas.job import ClaimedJob
+from backend.schemas.ai_analysis import (
+    IncidentAnalysisRequest,
+)
 
 def as_utc(value: datetime | None) -> datetime | None:
 
@@ -66,12 +69,13 @@ class BackgroundJobRepository:
 
     def create(
         self,
-        job_id: UUID,
-        job_type: JobType,
+        job_id,
+        job_type,
         max_attempts: int = 4,
         idempotency_key_hash: str | None = None,
         request_fingerprint: str | None = None,
-    ) -> PersistentJobResponse:
+        input_payload: str | None = None,
+    ):
 
         job = BackgroundJob(
             job_id=str(job_id),
@@ -81,9 +85,11 @@ class BackgroundJobRepository:
             max_attempts=max_attempts,
             idempotency_key_hash=idempotency_key_hash,
             request_fingerprint=request_fingerprint,
+            input_payload=input_payload,
         )
 
         self._session.add(job)
+
         self._session.flush()
 
         return self._to_response(job)
@@ -182,13 +188,27 @@ class BackgroundJobRepository:
 
         job = self.get(job_id)
 
+        stored_job = self._session.get(
+            BackgroundJob,
+            str(job_id),
+        )
+
+        incident_input = None
+
+        if stored_job.input_payload is not None:
+
+            incident_input = (
+                IncidentAnalysisRequest.model_validate_json(
+                    stored_job.input_payload
+                )
+            )
+
         return ClaimedJob(
             **job.model_dump(),
             worker_id=worker_id,
             execution_token=execution_token,
-            lease_expires_at=as_utc(
-                lease_expires_at
-            ),
+            lease_expires_at=as_utc(lease_expires_at),
+            incident_input=incident_input,
         )
 
 

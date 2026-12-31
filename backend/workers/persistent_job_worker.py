@@ -15,7 +15,9 @@ from backend.services.persistent_job_service import (
     PERSISTENT_QUEUE_KEY,
     PersistentJobService,
 )
-
+from backend.services.ai.factory import (
+    create_ai_provider,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,9 +35,12 @@ def run_worker() -> None:
 
     redis_client = create_redis_client()
 
+    ai_provider = create_ai_provider()
+
     service = PersistentJobService(
         session_factory=SessionLocal,
         redis_client=redis_client,
+        ai_provider=ai_provider,
     )
 
     logger.info(

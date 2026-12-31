@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from fastapi import (
@@ -24,11 +23,13 @@ from backend.services.persistent_job_service import (
     PersistentJobService,
 )
 from typing import Annotated
-
-from fastapi import Header
+from fastapi import Body, Header, HTTPException, Response
 
 from backend.services.idempotency import (
     IdempotencyConflictError,
+)
+from backend.schemas.ai_analysis import (
+    IncidentAnalysisRequest,
 )
 
 router = APIRouter(
@@ -44,7 +45,6 @@ job_service = PersistentJobService(
 )
 
 
-
 @router.post(
     "",
     response_model=JobAcceptedResponse,
@@ -52,6 +52,10 @@ job_service = PersistentJobService(
 )
 def submit_job(
     response: Response,
+    incident: Annotated[
+        IncidentAnalysisRequest | None,
+        Body(),
+    ] = None,
     idempotency_key: Annotated[
         str | None,
         Header(alias="Idempotency-Key"),
@@ -61,26 +65,36 @@ def submit_job(
     try:
 
         job = job_service.submit_job(
-            idempotency_key=idempotency_key
+            idempotency_key=idempotency_key,
+            incident=incident,
         )
 
-    except IdempotencyConflictError as exc:
+    except IdempotencyConflictError:
 
         raise HTTPException(
             status_code=409,
-            detail=str(exc),
-        ) from exc
+            detail=(
+                "Idempotency key already used "
+                "with a different request"
+            ),
+        ) from None
 
-    except ValueError as exc:
+    except ValueError:
 
         raise HTTPException(
             status_code=400,
-            detail=str(exc),
-        ) from exc
+            detail="Invalid job submission",
+        ) from None
+
+    except SQLAlchemyError:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Job persistence unavailable",
+        ) from None
 
     status_url = (
-        "/api/v1/demo/persistent-jobs/"
-        f"{job.job_id}"
+        f"/api/v1/demo/persistent-jobs/{job.job_id}"
     )
 
     response.headers["Location"] = status_url
@@ -89,6 +103,7 @@ def submit_job(
         JobStatus.COMPLETED,
         JobStatus.FAILED,
     ):
+
         response.status_code = 200
 
     return JobAcceptedResponse(
@@ -96,7 +111,6 @@ def submit_job(
         status=job.status,
         status_url=status_url,
     )
-
 
 @router.get("/queue-depth")
 def get_queue_depth():
