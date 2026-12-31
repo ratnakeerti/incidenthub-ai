@@ -27,3 +27,17 @@ class JobResponse(BaseModel):
     completed_at: datetime | None = None
     result: str | None = None
     error: str | None = None
+
+
+class JobType(str, Enum):
+    INCIDENT_ANALYSIS = "incident_analysis"
+
+
+class JobMessage(BaseModel):
+    job_id: UUID
+    job_type: JobType
+    created_at: datetime
+
+class PersistentJobResponse(JobResponse):
+    job_type: JobType
+    updated_at: datetime

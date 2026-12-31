@@ -21,6 +21,12 @@ from backend.middleware.request_logging import (
 from backend.api.v1.background_jobs import (
     router as background_jobs_router,
 )
+from backend.api.v1.redis_jobs import (
+    router as redis_jobs_router,
+)
+from backend.api.v1.persistent_jobs import (
+    router as persistent_jobs_router,
+)
 
 app = FastAPI(
     title="IncidentHub AI",
@@ -32,6 +38,14 @@ app = FastAPI(
 register_exception_handlers(app)
 app.include_router(
     background_jobs_router,
+    prefix="/api/v1",
+)
+app.include_router(
+    redis_jobs_router,
+    prefix="/api/v1",
+)
+app.include_router(
+    persistent_jobs_router,
     prefix="/api/v1",
 )
 
