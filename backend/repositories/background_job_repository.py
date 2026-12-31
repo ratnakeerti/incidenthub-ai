@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -14,7 +14,22 @@ from backend.schemas.job import (
     JobType,
     PersistentJobResponse,
 )
+from datetime import timedelta
+from uuid import uuid4
 
+from sqlalchemy import or_
+
+from backend.schemas.job import ClaimedJob
+
+def as_utc(value: datetime | None) -> datetime | None:
+
+    if value is None:
+        return None
+
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+
+    return value.astimezone(timezone.utc)
 
 class BackgroundJobRepository:
 
@@ -54,6 +69,8 @@ class BackgroundJobRepository:
         job_id: UUID,
         job_type: JobType,
         max_attempts: int = 4,
+        idempotency_key_hash: str | None = None,
+        request_fingerprint: str | None = None,
     ) -> PersistentJobResponse:
 
         job = BackgroundJob(
@@ -62,6 +79,8 @@ class BackgroundJobRepository:
             status=JobStatus.PENDING.value,
             attempt_count=0,
             max_attempts=max_attempts,
+            idempotency_key_hash=idempotency_key_hash,
+            request_fingerprint=request_fingerprint,
         )
 
         self._session.add(job)
@@ -113,7 +132,23 @@ class BackgroundJobRepository:
         return result.rowcount == 1
 
     
-    def claim(self, job_id: UUID) -> bool:
+    
+    def claim(
+        self,
+        job_id: UUID,
+        worker_id: str,
+        lease_seconds: int = 60,
+    ) -> ClaimedJob | None:
+
+        now = utc_now()
+
+        execution_token = str(uuid4())
+
+        lease_expires_at = (
+            now + timedelta(
+                seconds=lease_seconds
+            )
+        )
 
         statement = (
             update(BackgroundJob)
@@ -126,11 +161,14 @@ class BackgroundJobRepository:
             )
             .values(
                 status=JobStatus.RUNNING.value,
+                worker_id=worker_id,
+                execution_token=execution_token,
+                lease_expires_at=lease_expires_at,
                 attempt_count=(
                     BackgroundJob.attempt_count + 1
                 ),
-                started_at=utc_now(),
-                updated_at=utc_now(),
+                started_at=now,
+                updated_at=now,
                 next_retry_at=None,
             )
         )
@@ -139,18 +177,32 @@ class BackgroundJobRepository:
             statement
         )
 
-        return result.rowcount == 1
+        if result.rowcount != 1:
+            return None
+
+        job = self.get(job_id)
+
+        return ClaimedJob(
+            **job.model_dump(),
+            worker_id=worker_id,
+            execution_token=execution_token,
+            lease_expires_at=as_utc(
+                lease_expires_at
+            ),
+        )
 
 
+    
     def complete(
         self,
         job_id: UUID,
         result: str,
+        execution_token: str,
     ) -> bool:
 
-        return self._transition(
-            job_id,
-            expected_status=JobStatus.RUNNING,
+        return self.transition_owned_job(
+            job_id=job_id,
+            execution_token=execution_token,
             new_status=JobStatus.COMPLETED,
             result=result,
             error=None,
@@ -162,17 +214,34 @@ class BackgroundJobRepository:
         self,
         job_id: UUID,
         error: str,
+        execution_token: str,
     ) -> bool:
 
-        return self._transition(
-            job_id,
-            expected_status=JobStatus.RUNNING,
+        return self.transition_owned_job(
+            job_id=job_id,
+            execution_token=execution_token,
             new_status=JobStatus.FAILED,
             error=error,
-            result=None,
             completed_at=utc_now(),
             next_retry_at=None,
         )
+
+    def schedule_retry(
+        self,
+        job_id: UUID,
+        error: str,
+        next_retry_at: datetime,
+        execution_token: str,
+    ) -> bool:
+
+        return self.transition_owned_job(
+            job_id=job_id,
+            execution_token=execution_token,
+            new_status=JobStatus.RETRY_SCHEDULED,
+            error=error,
+            next_retry_at=next_retry_at,
+        )
+
 
     def fail_submission(
         self,
@@ -215,20 +284,6 @@ class BackgroundJobRepository:
             for job in jobs
         ]
 
-    def schedule_retry(
-        self,
-        job_id: UUID,
-        error: str,
-        next_retry_at: datetime,
-    ) -> bool:
-
-        return self._transition(
-            job_id,
-            expected_status=JobStatus.RUNNING,
-            new_status=JobStatus.RETRY_SCHEDULED,
-            error=error,
-            next_retry_at=next_retry_at,
-        )
 
     def make_retry_pending(
         self,
@@ -285,3 +340,168 @@ class BackgroundJobRepository:
             self._to_response(job)
             for job in jobs
         ]
+
+    def find_by_idempotency_key(
+        self,
+        key_hash: str,
+    ) -> BackgroundJob | None:
+
+        statement = select(
+            BackgroundJob
+        ).where(
+            BackgroundJob.idempotency_key_hash
+            == key_hash
+        )
+
+        return self._session.scalar(
+            statement
+        )
+
+    
+    def transition_owned_job(
+        self,
+        job_id: UUID,
+        execution_token: str,
+        new_status: JobStatus,
+        require_expired: bool = False,
+        **changes,
+    ) -> bool:
+
+        now = utc_now()
+
+        if require_expired:
+            lease_condition = (
+                BackgroundJob.lease_expires_at
+                <= now
+            )
+        else:
+            lease_condition = (
+                BackgroundJob.lease_expires_at
+                > now
+            )
+
+        statement = (
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.job_id == str(job_id),
+                BackgroundJob.status
+                == JobStatus.RUNNING.value,
+                BackgroundJob.execution_token
+                == execution_token,
+                lease_condition,
+            )
+            .values(
+                status=new_status.value,
+                updated_at=now,
+                worker_id=None,
+                execution_token=None,
+                lease_expires_at=None,
+                **changes,
+            )
+        )
+
+        result = self._session.execute(
+            statement
+        )
+
+        return result.rowcount == 1
+
+    def list_expired_jobs(
+        self,
+        limit: int = 100,
+    ) -> list[ClaimedJob]:
+
+        statement = (
+            select(BackgroundJob)
+            .where(
+                BackgroundJob.status
+                == JobStatus.RUNNING.value,
+                BackgroundJob.execution_token.is_not(None),
+                BackgroundJob.lease_expires_at
+                <= utc_now(),
+            )
+            .order_by(
+                BackgroundJob.lease_expires_at
+            )
+            .limit(limit)
+        )
+
+        jobs = self._session.scalars(
+            statement
+        ).all()
+
+        return [
+            ClaimedJob(
+                **self._to_response(job).model_dump(),
+                worker_id=job.worker_id,
+                execution_token=job.execution_token,
+                lease_expires_at=as_utc(
+                    job.lease_expires_at
+                ),
+            )
+            for job in jobs
+        ]
+
+
+    def list_stale_pending_jobs(
+        self,
+        older_than_seconds: int = 60,
+        limit: int = 100,
+    ) -> list[PersistentJobResponse]:
+
+        cutoff = (
+            utc_now()
+            - timedelta(
+                seconds=older_than_seconds
+            )
+        )
+
+        statement = (
+            select(BackgroundJob)
+            .where(
+                BackgroundJob.status
+                == JobStatus.PENDING.value,
+                BackgroundJob.updated_at <= cutoff,
+            )
+            .order_by(
+                BackgroundJob.updated_at
+            )
+            .limit(limit)
+        )
+
+        jobs = self._session.scalars(
+            statement
+        ).all()
+
+        return [
+            self._to_response(job)
+            for job in jobs
+        ]
+
+    def touch_pending_job(
+        self,
+        job_id: UUID,
+        older_than_seconds: int = 60,
+    ) -> bool:
+
+        now = utc_now()
+
+        statement = (
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.job_id == str(job_id),
+                BackgroundJob.status
+                == JobStatus.PENDING.value,
+                BackgroundJob.updated_at
+                <= now - timedelta(
+                    seconds=older_than_seconds
+                ),
+            )
+            .values(updated_at=now)
+        )
+
+        result = self._session.execute(
+            statement
+        )
+
+        return result.rowcount == 1

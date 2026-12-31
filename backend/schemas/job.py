@@ -47,3 +47,9 @@ class PersistentJobResponse(JobResponse):
     max_attempts: int = 4
 
     next_retry_at: datetime | None = None
+
+class ClaimedJob(PersistentJobResponse):
+
+    worker_id: str
+    execution_token: str
+    lease_expires_at: datetime

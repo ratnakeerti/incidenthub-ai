@@ -13,6 +13,7 @@ from backend.db.models.organization import OrganizationModel
 from backend.db.models.background_job import (
     BackgroundJob,
 )
+from backend.db.models.job_outbox import JobOutbox
 
 config = context.config
 

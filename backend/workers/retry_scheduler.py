@@ -1,4 +1,3 @@
-
 import logging
 import time
 
@@ -30,7 +29,9 @@ from backend.services.retry_job_queue import (
 from backend.services.persistent_job_service import (
     PERSISTENT_QUEUE_KEY,
 )
-
+from backend.repositories.job_outbox_repository import (
+    JobOutboxRepository,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -83,6 +84,7 @@ class RetryScheduler:
                     job.next_retry_at,
                 )
 
+    
     def promote_due_jobs(self) -> int:
 
         payloads = (
@@ -90,13 +92,10 @@ class RetryScheduler:
                 datetime.now(timezone.utc)
             )
         )
-
         promoted = 0
 
         for payload in payloads:
-
             try:
-
                 message = (
                     JobMessage.model_validate_json(
                         payload
@@ -104,133 +103,112 @@ class RetryScheduler:
                 )
 
             except ValidationError:
-
                 logger.exception(
                     "Invalid delayed job message"
                 )
-
                 self._retry_queue.remove_scheduled(
                     payload
                 )
-
                 continue
 
             with self._session_factory() as session:
                 with session.begin():
-
                     repository = BackgroundJobRepository(
                         session
                     )
-
-                    repository.make_retry_pending(
-                        message.job_id
+                    outbox = JobOutboxRepository(
+                        session
                     )
+                    updated = (
+                        repository.make_retry_pending(
+                            message.job_id
+                        )
+                    )
+                    if updated:
+                        outbox.create(message)
 
                     job = repository.get(
                         message.job_id
                     )
-
-            if (
-                job is not None
-                and job.status == JobStatus.PENDING
-            ):
-
-                # Publish before removing the
-                # delayed entry.
-                self._redis.lpush(
-                    PERSISTENT_QUEUE_KEY,
-                    payload,
-                )
-
+            if updated:
                 self._retry_queue.remove_scheduled(
                     payload
                 )
-
                 promoted += 1
-
-                logger.info(
-                    "Retry promoted: %s",
-                    message.job_id,
-                )
-
             elif (
                 job is None
                 or job.status
                 != JobStatus.RETRY_SCHEDULED
             ):
-
                 self._retry_queue.remove_scheduled(
                     payload
                 )
 
             elif job.next_retry_at is not None:
-
-                # Refresh a stale scheduling score.
                 self._retry_queue.schedule(
                     message,
                     job.next_retry_at,
                 )
-
         return promoted
 
 
-def run_scheduler() -> None:
+    def run_scheduler() -> None:
 
-    redis_client = create_redis_client()
+        redis_client = create_redis_client()
 
-    scheduler = RetryScheduler(
-        session_factory=SessionLocal,
-        redis_client=redis_client,
-    )
-
-    logger.info("Retry scheduler started")
-
-    next_recovery = 0.0
-
-    try:
-
-        while True:
-
-            try:
-
-                now = time.monotonic()
-
-                if now >= next_recovery:
-
-                    scheduler.recover_due_retries()
-
-                    next_recovery = now + 5
-
-                scheduler.promote_due_jobs()
-
-                time.sleep(1)
-
-            except (RedisError, SQLAlchemyError):
-
-                logger.exception(
-                    "Retry scheduler dependency failure"
-                )
-
-                time.sleep(3)
-
-            except Exception:
-
-                logger.exception(
-                    "Unexpected scheduler failure"
-                )
-
-                time.sleep(3)
-
-    except KeyboardInterrupt:
-
-        logger.info(
-            "Retry scheduler shutdown requested"
+        scheduler = RetryScheduler(
+            session_factory=SessionLocal,
+            redis_client=redis_client,
         )
 
-    finally:
+        logger.info("Retry scheduler started")
 
-        redis_client.close()
+        next_recovery = 0.0
+
+        try:
+
+            while True:
+
+                try:
+
+                    now = time.monotonic()
+
+                    if now >= next_recovery:
+
+                        scheduler.recover_due_retries()
+
+                        next_recovery = now + 5
+
+                    scheduler.promote_due_jobs()
+
+                    time.sleep(1)
+
+                except (RedisError, SQLAlchemyError):
+
+                    logger.exception(
+                        "Retry scheduler dependency failure"
+                    )
+
+                    time.sleep(3)
+
+                except Exception:
+
+                    logger.exception(
+                        "Unexpected scheduler failure"
+                    )
+
+                    time.sleep(3)
+
+        except KeyboardInterrupt:
+
+            logger.info(
+                "Retry scheduler shutdown requested"
+            )
+
+        finally:
+
+            redis_client.close()
 
 
-if __name__ == "__main__":
-    run_scheduler()
+    if __name__ == "__main__":
+        run_scheduler()

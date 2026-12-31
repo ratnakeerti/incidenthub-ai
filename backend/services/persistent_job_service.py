@@ -1,6 +1,20 @@
-
 import logging
 import time
+import os
+import socket
+
+from uuid import uuid4
+from sqlalchemy.exc import IntegrityError
+from backend.schemas.job import ClaimedJob
+from backend.repositories.job_outbox_repository import (
+    JobOutboxRepository,
+)
+from backend.services.idempotency import (
+    IdempotencyConflictError,
+    generate_request_fingerprint,
+    hash_idempotency_key,
+    normalize_idempotency_key,
+)
 
 from uuid import UUID, uuid4
 
@@ -30,6 +44,10 @@ from backend.services.retry_policy import (
 from backend.services.retry_job_queue import (
     RetryJobQueue,
 )
+
+from sqlalchemy import func, select
+
+from backend.db.models.job_outbox import JobOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -67,54 +85,93 @@ class PersistentJobService:
             redis_client
         )
 
-    def submit_job(self) -> PersistentJobResponse:
+        self._worker_id = (
+            f"{socket.gethostname()}:"
+            f"{os.getpid()}:"
+            f"{uuid4().hex[:8]}"
+        )[:128]
+
+        self._lease_seconds = 60
+
+    
+    def submit_job(
+        self,
+        idempotency_key: str | None = None,
+    ) -> PersistentJobResponse:
+
+        key = normalize_idempotency_key(
+            idempotency_key
+        )
+
+        key_hash = hash_idempotency_key(key)
+
+        job_type = JobType.INCIDENT_ANALYSIS
+
+        fingerprint = generate_request_fingerprint(
+            {
+                "job_type": job_type.value,
+            }
+        )
+
+        if key_hash is not None:
+
+            existing = self._get_idempotent_job(
+                key_hash,
+                fingerprint,
+            )
+
+            if existing is not None:
+                return existing
 
         job_id = uuid4()
 
-        # Transaction 1: persist job intent.
-        with self._session_factory() as session:
-            with session.begin():
-
-                repository = BackgroundJobRepository(
-                    session
-                )
-
-                job = repository.create(
-                    job_id=job_id,
-                    job_type=JobType.INCIDENT_ANALYSIS,
-                    max_attempts=self._retry_policy.max_attempts,
-                )
-
-        message = JobMessage(
-            job_id=job.job_id,
-            job_type=job.job_type,
-            created_at=job.created_at,
-        )
-
-        # Publish only after the database commit.
         try:
-            self._redis.lpush(
-                PERSISTENT_QUEUE_KEY,
-                message.model_dump_json(),
-            )
 
-        except RedisError as exc:
+            with self._session_factory() as session:
+                with session.begin():
 
-            logger.exception(
-                "Job publication uncertain: %s",
-                job_id,
-            )
+                    repository = BackgroundJobRepository(
+                        session
+                    )
 
-            raise JobPublicationError(
-                job_id
-            ) from exc
+                    outbox = JobOutboxRepository(
+                        session
+                    )
 
-        logger.info(
-            "Persistent job submitted: %s",
-            job_id,
-        )
+                    job = repository.create(
+                        job_id=job_id,
+                        job_type=job_type,
+                        max_attempts=(
+                            self._retry_policy.max_attempts
+                        ),
+                        idempotency_key_hash=key_hash,
+                        request_fingerprint=fingerprint,
+                    )
 
-        return job
+                    message = JobMessage(
+                        job_id=job.job_id,
+                        job_type=job.job_type,
+                        created_at=job.created_at,
+                    )
+
+                    outbox.create(message)
+
+            return job
+
+        except IntegrityError:
+
+            if key_hash is not None:
+
+                existing = self._get_idempotent_job(
+                    key_hash,
+                    fingerprint,
+                )
+
+                if existing is not None:
+                    return existing
+
+            raise
+
 
     def get_job(
         self,
@@ -149,6 +206,7 @@ class PersistentJobService:
         )
 
 
+    
     def process_job(
         self,
         message: JobMessage,
@@ -156,7 +214,6 @@ class PersistentJobService:
 
         job_id = message.job_id
 
-        # Transaction 2: claim the job.
         with self._session_factory() as session:
             with session.begin():
 
@@ -164,27 +221,21 @@ class PersistentJobService:
                     session
                 )
 
-                claimed = repository.claim(
-                    job_id
+                job = repository.claim(
+                    job_id=job_id,
+                    worker_id=self._worker_id,
+                    lease_seconds=self._lease_seconds,
                 )
 
-                if not claimed:
+        if job is None:
 
-                    logger.warning(
-                        "Job unavailable or already claimed: %s",
-                        job_id,
-                    )
+            logger.info(
+                "Job not claimable: %s",
+                job_id,
+            )
 
-                    return False
+            return False
 
-                job = repository.get(job_id)
-
-                if job is None:
-                    raise RuntimeError(
-                        "Claimed job not found"
-                    )
-
-        # Execute outside the database transaction.
         try:
 
             result = self._execute(job)
@@ -203,28 +254,6 @@ class PersistentJobService:
 
             return False
 
-            # # Transaction 3A: persist failure.
-            # with self._session_factory() as session:
-            #     with session.begin():
-
-            #         repository = BackgroundJobRepository(
-            #             session
-            #         )
-
-            #         updated = repository.fail(
-            #             job_id,
-            #             error="Background processing failed",
-            #         )
-
-            # if not updated:
-            #     logger.warning(
-            #         "Failure transition rejected: %s",
-            #         job_id,
-            #     )
-
-            # return False
-
-        # Transaction 3B: persist success.
         with self._session_factory() as session:
             with session.begin():
 
@@ -232,23 +261,22 @@ class PersistentJobService:
                     session
                 )
 
-                updated = repository.complete(
-                    job_id,
+                completed = repository.complete(
+                    job_id=job_id,
                     result=result,
+                    execution_token=job.execution_token,
                 )
 
-        if updated:
-            logger.info(
-                "Persistent job completed: %s",
-                job_id,
-            )
-        else:
+        if not completed:
+
             logger.warning(
-                "Completion transition rejected: %s",
+                "Job ownership lost before "
+                "completion: %s",
                 job_id,
             )
 
-        return updated
+        return completed
+
 
     def queue_size(self) -> int:
 
@@ -259,7 +287,7 @@ class PersistentJobService:
 
     def _handle_execution_failure(
         self,
-        job: PersistentJobResponse,
+        job: ClaimedJob,
         error: Exception,
     ) -> None:
 
@@ -302,6 +330,7 @@ class PersistentJobService:
                         next_retry_at=retry_at.replace(
                             tzinfo=None
                         ),
+                        execution_token=job.execution_token,
                     )
 
             if not updated:
@@ -356,6 +385,7 @@ class PersistentJobService:
                 updated = repository.fail(
                     job_id=job.job_id,
                     error=error_message,
+                    execution_token=job.execution_token,
                 )
 
                 failed_job = (
@@ -388,6 +418,16 @@ class PersistentJobService:
 
     def queue_metrics(self) -> dict[str, int]:
 
+        with self._session_factory() as session:
+
+            unpublished = session.scalar(
+                select(func.count())
+                .select_from(JobOutbox)
+                .where(
+                    JobOutbox.published_at.is_(None)
+                )
+            )
+
         return {
             "pending_messages": self.queue_size(),
             "delayed_messages": (
@@ -396,4 +436,39 @@ class PersistentJobService:
             "dead_letter_messages": (
                 self._retry_queue.dead_letter_count()
             ),
+            "unpublished_events": unpublished or 0,
         }
+
+    def _get_idempotent_job(
+        self,
+        key_hash: str,
+        fingerprint: str,
+    ) -> PersistentJobResponse | None:
+
+        with self._session_factory() as session:
+
+            repository = BackgroundJobRepository(
+                session
+            )
+
+            existing = (
+                repository.find_by_idempotency_key(
+                    key_hash
+                )
+            )
+
+            if existing is None:
+                return None
+
+            if (
+                existing.request_fingerprint
+                != fingerprint
+            ):
+                raise IdempotencyConflictError(
+                    "Idempotency key already used "
+                    "for a different request"
+                )
+
+            return repository.get(
+                UUID(existing.job_id)
+            )

@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from backend.db.session import SessionLocal
 from backend.schemas.job import (
     JobAcceptedResponse,
+    JobStatus,
     PersistentJobResponse,
 )
 from backend.services.redis_job_queue import (
@@ -22,7 +23,13 @@ from backend.services.persistent_job_service import (
     JobPublicationError,
     PersistentJobService,
 )
+from typing import Annotated
 
+from fastapi import Header
+
+from backend.services.idempotency import (
+    IdempotencyConflictError,
+)
 
 router = APIRouter(
     prefix="/demo/persistent-jobs",
@@ -37,50 +44,52 @@ job_service = PersistentJobService(
 )
 
 
+
 @router.post(
     "",
     response_model=JobAcceptedResponse,
-    status_code=status.HTTP_202_ACCEPTED,
+    status_code=202,
 )
-def submit_job(response: Response):
+def submit_job(
+    response: Response,
+    idempotency_key: Annotated[
+        str | None,
+        Header(alias="Idempotency-Key"),
+    ] = None,
+):
 
     try:
 
-        job = job_service.submit_job()
-
-    except JobPublicationError as exc:
-
-        status_url = (
-            f"/api/v1/demo/persistent-jobs/{exc.job_id}"
+        job = job_service.submit_job(
+            idempotency_key=idempotency_key
         )
 
+    except IdempotencyConflictError as exc:
+
         raise HTTPException(
-            status_code=503,
-            detail={
-                "message": (
-                    "Job saved but publication "
-                    "could not be confirmed"
-                ),
-                "job_id": str(exc.job_id),
-                "status_url": status_url,
-            },
-            headers={
-                "Location": status_url
-            },
+            status_code=409,
+            detail=str(exc),
         ) from exc
 
-    except SQLAlchemyError as exc:
+    except ValueError as exc:
 
         raise HTTPException(
-            status_code=503,
-            detail="Job persistence unavailable",
+            status_code=400,
+            detail=str(exc),
         ) from exc
 
     status_url = (
-        f"/api/v1/demo/persistent-jobs/{job.job_id}"
+        "/api/v1/demo/persistent-jobs/"
+        f"{job.job_id}"
     )
 
     response.headers["Location"] = status_url
+
+    if job.status in (
+        JobStatus.COMPLETED,
+        JobStatus.FAILED,
+    ):
+        response.status_code = 200
 
     return JobAcceptedResponse(
         job_id=job.job_id,

@@ -6,6 +6,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from backend.db.base import Base
@@ -31,6 +32,20 @@ class BackgroundJob(Base):
             "ix_background_jobs_status_next_retry_at",
             "status",
             "next_retry_at",
+        ),
+        Index(
+            "ix_background_jobs_status_lease",
+            "status",
+            "lease_expires_at",
+        ),
+        Index(
+            "ix_background_jobs_status_updated",
+            "status",
+            "updated_at",
+        ),
+        UniqueConstraint(
+            "idempotency_key_hash",
+            name="uq_background_jobs_idempotency_key",
         ),
     )
 
@@ -98,6 +113,41 @@ class BackgroundJob(Base):
     )
 
     next_retry_at: Mapped[datetime | None] = (
+        mapped_column(
+            DateTime,
+            nullable=True,
+        )
+    )
+
+    idempotency_key_hash: Mapped[str | None] = (
+        mapped_column(
+            String(64),
+            nullable=True,
+        )
+    )
+
+    request_fingerprint: Mapped[str | None] = (
+        mapped_column(
+            String(64),
+            nullable=True,
+        )
+    )
+
+    worker_id: Mapped[str | None] = (
+        mapped_column(
+            String(128),
+            nullable=True,
+        )
+    )
+
+    execution_token: Mapped[str | None] = (
+        mapped_column(
+            String(36),
+            nullable=True,
+        )
+    )
+
+    lease_expires_at: Mapped[datetime | None] = (
         mapped_column(
             DateTime,
             nullable=True,

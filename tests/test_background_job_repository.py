@@ -80,7 +80,8 @@ def test_claim_pending_job(repository):
 
     job = create_job(repository)
 
-    assert repository.claim(job.job_id)
+    claimed = repository.claim(job.job_id, worker_id="test-worker")
+    assert claimed is not None
 
     stored_job = repository.get(
         job.job_id
@@ -88,26 +89,33 @@ def test_claim_pending_job(repository):
 
     assert stored_job.status == JobStatus.RUNNING
     assert stored_job.started_at is not None
+    assert claimed.worker_id == "test-worker"
+    assert claimed.execution_token
+    assert claimed.lease_expires_at > claimed.started_at
+    assert claimed.attempt_count == 1
 
 
 def test_duplicate_claim_rejected(repository):
 
     job = create_job(repository)
 
-    assert repository.claim(job.job_id)
+    claimed = repository.claim(job.job_id, worker_id="test-worker")
+    assert claimed is not None
 
-    assert not repository.claim(job.job_id)
+    assert repository.claim(job.job_id, worker_id="another-worker") is None
 
 
 def test_complete_running_job(repository):
 
     job = create_job(repository)
 
-    repository.claim(job.job_id)
+    claimed = repository.claim(job.job_id, worker_id="test-worker")
+    assert claimed is not None
 
     assert repository.complete(
         job.job_id,
         result="Analysis completed",
+        execution_token=claimed.execution_token,
     )
 
     stored_job = repository.get(
@@ -126,6 +134,7 @@ def test_complete_pending_job_rejected(repository):
     assert not repository.complete(
         job.job_id,
         result="Invalid completion",
+        execution_token="invalid-token",
     )
 
     stored_job = repository.get(
@@ -139,11 +148,13 @@ def test_fail_running_job(repository):
 
     job = create_job(repository)
 
-    repository.claim(job.job_id)
+    claimed = repository.claim(job.job_id, worker_id="test-worker")
+    assert claimed is not None
 
     assert repository.fail(
         job.job_id,
         error="AI provider unavailable",
+        execution_token=claimed.execution_token,
     )
 
     stored_job = repository.get(
@@ -159,14 +170,16 @@ def test_completed_job_cannot_be_claimed(repository):
 
     job = create_job(repository)
 
-    repository.claim(job.job_id)
+    claimed = repository.claim(job.job_id, worker_id="test-worker")
+    assert claimed is not None
 
     repository.complete(
         job.job_id,
         result="Completed",
+        execution_token=claimed.execution_token,
     )
 
-    assert not repository.claim(job.job_id)
+    assert repository.claim(job.job_id, worker_id="another-worker") is None
 
 
 def test_list_pending_jobs(repository):
@@ -174,7 +187,7 @@ def test_list_pending_jobs(repository):
     first = create_job(repository)
     second = create_job(repository)
 
-    repository.claim(first.job_id)
+    repository.claim(first.job_id, worker_id="test-worker")
 
     pending_jobs = repository.list_pending()
 
@@ -185,7 +198,8 @@ def test_list_pending_jobs(repository):
 def test_schedule_retry(repository):
 
     job = create_job(repository)
-    repository.claim(job.job_id)
+    claimed = repository.claim(job.job_id, worker_id="test-worker")
+    assert claimed is not None
 
     retry_at = datetime.now(timezone.utc).replace(
         tzinfo=None
@@ -194,6 +208,7 @@ def test_schedule_retry(repository):
     assert repository.schedule_retry(
         job_id=job.job_id,
         error="Temporary failure",
+        execution_token=claimed.execution_token,
         next_retry_at=retry_at,
     )
 
@@ -210,18 +225,22 @@ def test_list_due_retries(repository):
 
     due_job = create_job(repository)
     future_job = create_job(repository)
-    repository.claim(due_job.job_id)
-    repository.claim(future_job.job_id)
+    due_claim = repository.claim(due_job.job_id, worker_id="test-worker")
+    assert due_claim is not None
+    future_claim = repository.claim(future_job.job_id, worker_id="test-worker")
+    assert future_claim is not None
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     assert repository.schedule_retry(
         job_id=due_job.job_id,
+        execution_token=due_claim.execution_token,
         error="Due failure",
         next_retry_at=now - timedelta(seconds=1),
     )
     assert repository.schedule_retry(
         job_id=future_job.job_id,
+        execution_token=future_claim.execution_token,
         error="Future failure",
         next_retry_at=now + timedelta(seconds=30),
     )
@@ -248,3 +267,16 @@ def test_fail_confirmed_submission(repository):
 
     assert stored_job.status == JobStatus.FAILED
     assert stored_job.completed_at is not None
+
+def test_stale_execution_token_rejected(repository):
+    job = create_job(repository)
+    claimed = repository.claim(job.job_id, worker_id="worker-a")
+    assert claimed is not None
+
+    assert not repository.complete(
+        job.job_id, result="Stale", execution_token="invalid-token"
+    )
+    assert repository.get(job.job_id).status == JobStatus.RUNNING
+    assert repository.complete(
+        job.job_id, result="Valid", execution_token=claimed.execution_token
+    )

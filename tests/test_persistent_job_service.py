@@ -1,10 +1,11 @@
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
 
 from redis.exceptions import ConnectionError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import sessionmaker
 
 from backend.db.models.background_job import (
@@ -15,8 +16,6 @@ from backend.schemas.job import (
     JobStatus,
 )
 from backend.services.persistent_job_service import (
-    JobPublicationError,
-    PERSISTENT_QUEUE_KEY,
     PersistentJobService,
 )
 from backend.services.retry_policy import (
@@ -27,6 +26,7 @@ from backend.services.retry_policy import (
 from backend.services.retry_job_queue import (
     DEAD_LETTER_QUEUE_KEY,
 )
+from backend.db.models.job_outbox import JobOutbox
 
 @pytest.fixture
 def job_service():
@@ -38,6 +38,8 @@ def job_service():
     BackgroundJob.__table__.create(
         engine
     )
+
+    JobOutbox.__table__.create(engine)
 
     session_factory = sessionmaker(
         bind=engine
@@ -59,17 +61,30 @@ def job_service():
         engine.dispose()
 
 
-def get_published_message(redis_client):
+def get_outbox_message(service, job_id):
 
-    queue_key, payload = (
-        redis_client.lpush.call_args.args
-    )
+    with service._session_factory() as session:
 
-    assert queue_key == PERSISTENT_QUEUE_KEY
+        statement = (
+            select(JobOutbox)
+            .where(
+                JobOutbox.job_id == str(job_id)
+            )
+            .order_by(
+                JobOutbox.created_at,
+                JobOutbox.event_id,
+            )
+        )
 
-    return JobMessage.model_validate_json(
-        payload
-    )
+        event = session.scalars(
+            statement
+        ).first()
+
+        assert event is not None
+
+        return JobMessage.model_validate_json(
+            event.payload
+        )
 
 
 def test_submit_job(job_service):
@@ -78,9 +93,7 @@ def test_submit_job(job_service):
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     assert job.status == JobStatus.PENDING
     assert message.job_id == job.job_id
@@ -103,13 +116,11 @@ def test_publication_failure_retains_job(
         ConnectionError("Redis unavailable")
     )
 
-    with pytest.raises(JobPublicationError) as exc:
+    job = service.submit_job()
+    assert get_outbox_message(service, job.job_id).job_id == job.job_id
+    redis_client.lpush.assert_not_called()
 
-        service.submit_job()
-
-    stored_job = service.get_job(
-        exc.value.job_id
-    )
+    stored_job = service.get_job(job.job_id)
 
     assert stored_job is not None
     assert stored_job.status == JobStatus.PENDING
@@ -124,9 +135,7 @@ def test_process_job_success(
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     monkeypatch.setattr(
         service,
@@ -153,9 +162,7 @@ def test_process_job_failure(
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     def fail_execution(job):
 
@@ -186,11 +193,9 @@ def test_duplicate_job_execution(
 
     service, redis_client = job_service
 
-    service.submit_job()
+    job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     execute = Mock(
         return_value="Analysis completed"
@@ -240,9 +245,7 @@ def test_retryable_failure_schedules_retry(
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     def fail_temporarily(job):
 
@@ -282,9 +285,7 @@ def test_permanent_failure_goes_to_dlq(
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     def fail_permanently(job):
 
@@ -325,9 +326,7 @@ def test_success_increments_attempt_count(
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     monkeypatch.setattr(
         service,
@@ -354,9 +353,7 @@ def test_duplicate_does_not_increment_attempt(
 
     job = service.submit_job()
 
-    message = get_published_message(
-        redis_client
-    )
+    message = get_outbox_message(service, job.job_id)
 
     monkeypatch.setattr(
         service,
@@ -373,3 +370,185 @@ def test_duplicate_does_not_increment_attempt(
     )
 
     assert stored_job.attempt_count == 1
+
+
+def test_duplicate_submission(job_service):
+
+    service, redis_client = job_service
+
+    first = service.submit_job(
+        idempotency_key="duplicate-test"
+    )
+
+    second = service.submit_job(
+        idempotency_key="duplicate-test"
+    )
+
+    assert first.job_id == second.job_id
+
+    with service._session_factory() as session:
+
+        events = session.scalars(
+            select(JobOutbox).where(
+                JobOutbox.job_id == str(first.job_id)
+            )
+        ).all()
+
+        assert len(events) == 1
+
+    redis_client.lpush.assert_not_called()
+
+def test_different_idempotency_keys(job_service):
+
+    service, _ = job_service
+
+    first = service.submit_job(
+        idempotency_key="first-key"
+    )
+
+    second = service.submit_job(
+        idempotency_key="second-key"
+    )
+
+    assert first.job_id != second.job_id
+
+def test_submission_without_key(job_service):
+
+    service, _ = job_service
+
+    first = service.submit_job()
+
+    second = service.submit_job()
+
+    assert first.job_id != second.job_id
+
+def test_outbox_created_with_job(job_service):
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    message = get_outbox_message(
+        service,
+        job.job_id,
+    )
+
+    assert message.job_id == job.job_id
+
+    redis_client.lpush.assert_not_called()
+
+def test_outbox_publisher(job_service):
+
+    from backend.workers.outbox_publisher import (
+        OutboxPublisher,
+    )
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    publisher = OutboxPublisher(
+        service._session_factory,
+        redis_client,
+    )
+
+    assert publisher.publish_batch() == 1
+
+    redis_client.lpush.assert_called_once()
+
+    with service._session_factory() as session:
+
+        event = session.scalar(
+            select(JobOutbox).where(
+                JobOutbox.job_id == str(job.job_id)
+            )
+        )
+
+        assert event.published_at is not None
+
+    assert publisher.publish_batch() == 0
+
+def test_outbox_survives_redis_failure(job_service):
+
+    from redis.exceptions import RedisError
+
+    from backend.workers.outbox_publisher import (
+        OutboxPublisher,
+    )
+
+    service, redis_client = job_service
+
+    job = service.submit_job()
+
+    redis_client.lpush.side_effect = RedisError(
+        "Redis unavailable"
+    )
+
+    publisher = OutboxPublisher(
+        service._session_factory,
+        redis_client,
+    )
+
+    assert publisher.publish_batch() == 0
+
+    with service._session_factory() as session:
+
+        event = session.scalar(
+            select(JobOutbox).where(
+                JobOutbox.job_id == str(job.job_id)
+            )
+        )
+
+        assert event.published_at is None
+        assert event.publish_attempts == 1
+
+    redis_client.lpush.side_effect = None
+
+    assert publisher.publish_batch() == 1
+def test_expired_execution_recovery(job_service):
+    from backend.repositories.background_job_repository import (
+        BackgroundJobRepository,
+    )
+    from backend.workers.job_recovery_worker import JobRecoveryWorker
+
+    service, redis_client = job_service
+    job = service.submit_job()
+
+    with service._session_factory() as session:
+        with session.begin():
+            repository = BackgroundJobRepository(session)
+            first = repository.claim(job.job_id, worker_id="worker-a")
+            assert first is not None
+            expired_at = (
+                datetime.now(timezone.utc) - timedelta(seconds=10)
+            ).replace(tzinfo=None)
+            session.execute(
+                update(BackgroundJob)
+                .where(BackgroundJob.job_id == str(job.job_id))
+                .values(lease_expires_at=expired_at)
+            )
+
+    recovery = JobRecoveryWorker(service._session_factory, redis_client)
+    assert recovery.recover_expired_jobs() == 1
+    assert service.get_job(job.job_id).status == JobStatus.PENDING
+
+    with service._session_factory() as session:
+        with session.begin():
+            repository = BackgroundJobRepository(session)
+            events = session.scalars(
+                select(JobOutbox).where(JobOutbox.job_id == str(job.job_id))
+            ).all()
+            assert len(events) == 2
+
+            second = repository.claim(job.job_id, worker_id="worker-b")
+            assert second is not None
+            assert second.attempt_count == 2
+            assert second.execution_token != first.execution_token
+            assert not repository.complete(
+                job.job_id, result="Stale", execution_token=first.execution_token
+            )
+            assert repository.complete(
+                job.job_id, result="Recovered", execution_token=second.execution_token
+            )
+
+    assert service.get_job(job.job_id).result == "Recovered"
