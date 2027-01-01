@@ -56,6 +56,23 @@ from backend.services.ai.base import AIProvider
 from backend.services.ai.mock_provider import (
     MockAIProvider,
 )
+from time import perf_counter
+
+from backend.services.job_heartbeat import (
+    JobHeartbeat,
+)
+
+from backend.observability.metrics import (
+    ACTIVE_JOBS,
+    AI_TOKENS,
+    JOB_EXECUTIONS,
+    JOB_EXECUTION_DURATION,
+    JOBS_SUBMITTED,
+)
+import os
+from backend.services.job_backpressure import (
+    JobAdmissionPolicy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +123,14 @@ class PersistentJobService:
             if ai_provider is not None
             else MockAIProvider()
         )
+        self._admission_policy = JobAdmissionPolicy(
+        max_outstanding_jobs=int(
+            os.getenv(
+                "MAX_OUTSTANDING_JOBS",
+                "1000",
+            )
+        )
+    )
 
     
     def submit_job(
@@ -158,10 +183,16 @@ class PersistentJobService:
 
                 with session.begin():
 
-                    repository = (
-                        BackgroundJobRepository(session)
+                    repository = BackgroundJobRepository(
+                        session
                     )
 
+                    self._admission_policy.validate(
+                        repository.count_outstanding_jobs()
+                    )
+
+                    # Retain the existing repository.create()
+                    # and transactional outbox implementation.
                     job = repository.create(
                         job_id=job_id,
                         job_type=job_type,
@@ -184,6 +215,10 @@ class PersistentJobService:
                     JobOutboxRepository(
                         session
                     ).create(message)
+
+                    JOBS_SUBMITTED.labels(
+                        job_type=job.job_type.value
+                    ).inc()
 
             return job
 
@@ -221,18 +256,39 @@ class PersistentJobService:
         self,
         job: ClaimedJob,
     ) -> str:
+
         if job.job_type != JobType.INCIDENT_ANALYSIS:
+
             raise PermanentJobError(
                 "Unsupported job type"
             )
+
         incident = job.incident_input
+
         if incident is None:
+
             raise PermanentJobError(
                 "Incident analysis input is missing"
             )
+
         result = self._ai_provider.analyze_incident(
             incident
         )
+
+        if result.input_tokens is not None:
+
+            AI_TOKENS.labels(
+                provider=result.provider,
+                direction="input",
+            ).inc(result.input_tokens)
+
+        if result.output_tokens is not None:
+
+            AI_TOKENS.labels(
+                provider=result.provider,
+                direction="output",
+            ).inc(result.output_tokens)
+
         return result.model_dump_json()
 
     
@@ -241,70 +297,133 @@ class PersistentJobService:
         message: JobMessage,
     ) -> bool:
 
-        job_id = message.job_id
-
         with self._session_factory() as session:
+
             with session.begin():
 
-                repository = BackgroundJobRepository(
-                    session
+                repository = (
+                    BackgroundJobRepository(session)
                 )
 
                 job = repository.claim(
-                    job_id=job_id,
+                    job_id=message.job_id,
                     worker_id=self._worker_id,
                     lease_seconds=self._lease_seconds,
                 )
 
         if job is None:
 
-            logger.info(
-                "Job not claimable: %s",
-                job_id,
-            )
-
             return False
+
+        job_type = job.job_type.value
+
+        started_at = perf_counter()
+
+        ACTIVE_JOBS.inc()
+
+        outcome = "infrastructure_error"
+
+        logger.info(
+            "job_execution_started",
+            extra={
+                "job_id": str(job.job_id),
+                "worker_id": self._worker_id,
+                "attempt_count": job.attempt_count,
+            },
+        )
 
         try:
 
-            result = self._execute(job)
+            with JobHeartbeat(
+                session_factory=self._session_factory,
+                job_id=job.job_id,
+                execution_token=job.execution_token,
+                interval_seconds=15,
+                lease_seconds=self._lease_seconds,
+            ) as heartbeat:
 
-        except Exception as exc:
+                try:
 
-            logger.exception(
-                "Job execution failed: %s",
-                job_id,
-            )
+                    result = self._execute(job)
 
-            self._handle_execution_failure(
-                job,
-                exc,
-            )
+                except Exception as exc:
 
-            return False
+                    if heartbeat.ownership_lost:
 
-        with self._session_factory() as session:
-            with session.begin():
+                        outcome = "ownership_lost"
 
-                repository = BackgroundJobRepository(
-                    session
+                        return False
+
+                    self._handle_execution_failure(
+                        job,
+                        exc,
+                    )
+
+                    outcome = "execution_error"
+
+                    return False
+
+                if heartbeat.ownership_lost:
+
+                    outcome = "ownership_lost"
+
+                    return False
+
+                with self._session_factory() as session:
+
+                    with session.begin():
+
+                        repository = (
+                            BackgroundJobRepository(
+                                session
+                            )
+                        )
+
+                        completed = repository.complete(
+                            job_id=job.job_id,
+                            result=result,
+                            execution_token=(
+                                job.execution_token
+                            ),
+                        )
+
+                outcome = (
+                    "completed"
+                    if completed
+                    else "ownership_lost"
                 )
 
-                completed = repository.complete(
-                    job_id=job_id,
-                    result=result,
-                    execution_token=job.execution_token,
-                )
+                return completed
 
-        if not completed:
+        finally:
 
-            logger.warning(
-                "Job ownership lost before "
-                "completion: %s",
-                job_id,
+            duration = (
+                perf_counter() - started_at
             )
 
-        return completed
+            ACTIVE_JOBS.dec()
+
+            JOB_EXECUTIONS.labels(
+                job_type=job_type,
+                outcome=outcome,
+            ).inc()
+
+            JOB_EXECUTION_DURATION.labels(
+                job_type=job_type,
+            ).observe(duration)
+
+            logger.info(
+                f"job_execution_{outcome}",
+                extra={
+                    "job_id": str(job.job_id),
+                    "worker_id": self._worker_id,
+                    "attempt_count": job.attempt_count,
+                    "duration_seconds": round(
+                        duration,
+                        3,
+                    ),
+                },
+            )
 
 
     def queue_size(self) -> int:

@@ -31,6 +31,13 @@ from backend.services.idempotency import (
 from backend.schemas.ai_analysis import (
     IncidentAnalysisRequest,
 )
+from backend.services.job_backpressure import (
+    JobCapacityExceededError,
+)
+
+from backend.observability.metrics import (
+    JOBS_REJECTED,
+)
 
 router = APIRouter(
     prefix="/demo/persistent-jobs",
@@ -84,6 +91,21 @@ def submit_job(
         raise HTTPException(
             status_code=400,
             detail="Invalid job submission",
+        ) from None
+
+    except JobCapacityExceededError:
+        JOBS_REJECTED.labels(
+            reason="capacity"
+        ).inc()
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Background job capacity exceeded. "
+                "Please retry later."
+            ),
+            headers={
+                "Retry-After": "30",
+            },
         ) from None
 
     except SQLAlchemyError:

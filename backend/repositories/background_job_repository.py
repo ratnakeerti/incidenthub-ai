@@ -2,7 +2,7 @@
 from datetime import datetime, timezone, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 from sqlalchemy.orm import Session
 
 from backend.db.models.background_job import (
@@ -525,3 +525,60 @@ class BackgroundJobRepository:
         )
 
         return result.rowcount == 1
+
+    def renew_lease(
+        self,
+        job_id,
+        execution_token: str,
+        lease_seconds: int = 60,
+    ) -> bool:
+
+        if lease_seconds <= 0:
+
+            raise ValueError(
+                "Lease duration must be positive"
+            )
+
+        now = utc_now()
+
+        statement = (
+            update(BackgroundJob)
+            .where(
+                BackgroundJob.job_id == str(job_id),
+                BackgroundJob.status
+                == JobStatus.RUNNING.value,
+                BackgroundJob.execution_token
+                == execution_token,
+                BackgroundJob.lease_expires_at > now,
+            )
+            .values(
+                lease_expires_at=(
+                    now + timedelta(
+                        seconds=lease_seconds
+                    )
+                ),
+                updated_at=now,
+            )
+        )
+
+        result = self._session.execute(statement)
+
+        return result.rowcount == 1
+
+    def count_outstanding_jobs(self) -> int:
+        statement = (
+            select(func.count())
+            .select_from(BackgroundJob)
+            .where(
+                BackgroundJob.status.in_(
+                    [
+                        JobStatus.PENDING.value,
+                        JobStatus.RUNNING.value,
+                        JobStatus.RETRY_SCHEDULED.value,
+                    ]
+                )
+            )
+        )
+        return int(
+            self._session.scalar(statement) or 0
+        )

@@ -280,3 +280,61 @@ def test_stale_execution_token_rejected(repository):
     assert repository.complete(
         job.job_id, result="Valid", execution_token=claimed.execution_token
     )
+
+def test_renew_valid_execution_lease(repository):
+
+    job = create_job(repository)
+
+    claimed = repository.claim(
+        job.job_id,
+        worker_id="worker-1",
+        lease_seconds=60,
+    )
+
+    assert claimed is not None
+
+    assert repository.renew_lease(
+        job_id=job.job_id,
+        execution_token=claimed.execution_token,
+        lease_seconds=120,
+    )
+
+def test_renew_lease_invalid_token(repository):
+
+    job = create_job(repository)
+
+    claimed = repository.claim(
+        job.job_id,
+        worker_id="worker-1",
+    )
+
+    assert claimed is not None
+
+    assert not repository.renew_lease(
+        job_id=job.job_id,
+        execution_token="invalid-token",
+    )
+
+def test_completed_job_lease_cannot_be_renewed(
+    repository,
+):
+
+    job = create_job(repository)
+
+    claimed = repository.claim(
+        job.job_id,
+        worker_id="worker-1",
+    )
+
+    assert claimed is not None
+
+    assert repository.complete(
+        job_id=job.job_id,
+        result="Completed",
+        execution_token=claimed.execution_token,
+    )
+
+    assert not repository.renew_lease(
+        job_id=job.job_id,
+        execution_token=claimed.execution_token,
+    )

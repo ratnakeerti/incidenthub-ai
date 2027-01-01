@@ -1,67 +1,107 @@
-
 import logging
-import time
+import os
+import signal
+
+from threading import Event
 
 from pydantic import ValidationError
+
 from redis.exceptions import RedisError
+
 from sqlalchemy.exc import SQLAlchemyError
 
+from prometheus_client import start_http_server
+
 from backend.db.session import SessionLocal
+
 from backend.schemas.job import JobMessage
+
 from backend.services.redis_job_queue import (
     create_redis_client,
 )
+
 from backend.services.persistent_job_service import (
     PERSISTENT_QUEUE_KEY,
     PersistentJobService,
 )
+
 from backend.services.ai.factory import (
     create_ai_provider,
 )
 
-logging.basicConfig(
-    level=logging.INFO,
-    format=(
-        "%(asctime)s "
-        "%(levelname)s "
-        "%(name)s - %(message)s"
-    ),
+from backend.observability.logging_config import (
+    configure_logging,
 )
+
 
 logger = logging.getLogger(__name__)
 
 
-def run_worker() -> None:
+def run_worker():
 
-    redis_client = create_redis_client()
+    configure_logging()
 
-    ai_provider = create_ai_provider()
+    shutdown_event = Event()
 
-    service = PersistentJobService(
-        session_factory=SessionLocal,
-        redis_client=redis_client,
-        ai_provider=ai_provider,
+    def request_shutdown(signum, frame):
+
+        shutdown_event.set()
+
+    signal.signal(
+        signal.SIGINT,
+        request_shutdown,
     )
 
-    logger.info(
-        "Persistent background worker started"
+    signal.signal(
+        signal.SIGTERM,
+        request_shutdown,
     )
+
+    metrics_port = int(
+        os.getenv(
+            "WORKER_METRICS_PORT",
+            "9101",
+        )
+    )
+
+    metrics_server, _ = start_http_server(
+        metrics_port,
+        addr=os.getenv(
+            "WORKER_METRICS_HOST",
+            "127.0.0.1",
+        ),
+    )
+
+    redis_client = None
 
     try:
 
-        while True:
+        redis_client = create_redis_client()
+
+        ai_provider = create_ai_provider()
+
+        service = PersistentJobService(
+            session_factory=SessionLocal,
+            redis_client=redis_client,
+            ai_provider=ai_provider,
+        )
+
+        logger.info("worker_started")
+
+        while not shutdown_event.is_set():
 
             try:
 
-                response = redis_client.brpop(
+                item = redis_client.brpop(
                     PERSISTENT_QUEUE_KEY,
                     timeout=5,
                 )
 
-                if response is None:
+                if item is None:
+
                     continue
 
-                _, payload = response
+                _, payload = item
 
                 message = (
                     JobMessage.model_validate_json(
@@ -69,57 +109,46 @@ def run_worker() -> None:
                     )
                 )
 
-                logger.info(
-                    "Persistent job received: %s",
-                    message.job_id,
-                )
-
                 service.process_job(message)
 
             except ValidationError:
 
-                logger.exception(
-                    "Invalid persistent job message"
+                logger.error(
+                    "invalid_job_message"
                 )
 
-            except RedisError:
+            except (
+                RedisError,
+                SQLAlchemyError,
+            ):
 
-                logger.exception(
-                    "Redis operation failed"
+                logger.error(
+                    "worker_infrastructure_error"
                 )
 
-                time.sleep(3)
-
-            except SQLAlchemyError:
-
-                logger.exception(
-                    "Database operation failed"
-                )
-
-                time.sleep(3)
+                shutdown_event.wait(3)
 
             except Exception:
 
                 logger.exception(
-                    "Unexpected worker failure"
+                    "unexpected_worker_error"
                 )
 
-                time.sleep(1)
-
-    except KeyboardInterrupt:
-
-        logger.info(
-            "Worker shutdown requested"
-        )
+                shutdown_event.wait(1)
 
     finally:
 
-        redis_client.close()
+        logger.info("worker_shutdown")
 
-        logger.info(
-            "Persistent background worker stopped"
-        )
+        if redis_client is not None:
+
+            redis_client.close()
+
+        metrics_server.shutdown()
+
+        metrics_server.server_close()
 
 
 if __name__ == "__main__":
+
     run_worker()

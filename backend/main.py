@@ -27,13 +27,19 @@ from backend.api.v1.redis_jobs import (
 from backend.api.v1.persistent_jobs import (
     router as persistent_jobs_router,
 )
+from prometheus_client import make_asgi_app
 
 app = FastAPI(
     title="IncidentHub AI",
     description="AI-powered multi-tenant incident management platform",
     version="0.4.0"
 )
+metrics_app = make_asgi_app()
 
+app.mount(
+    "/metrics",
+    metrics_app,
+)
 
 register_exception_handlers(app)
 app.include_router(
