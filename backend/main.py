@@ -18,15 +18,42 @@ from backend.middleware.rate_limit import (
 from backend.middleware.request_logging import (
     RequestLoggingMiddleware
 )
+from backend.api.v1.background_jobs import (
+    router as background_jobs_router,
+)
+from backend.api.v1.redis_jobs import (
+    router as redis_jobs_router,
+)
+from backend.api.v1.persistent_jobs import (
+    router as persistent_jobs_router,
+)
+from prometheus_client import make_asgi_app
 
 app = FastAPI(
     title="IncidentHub AI",
     description="AI-powered multi-tenant incident management platform",
-    version="0.3.0"
+    version="0.4.0"
+)
+metrics_app = make_asgi_app()
+
+app.mount(
+    "/metrics",
+    metrics_app,
 )
 
-
 register_exception_handlers(app)
+app.include_router(
+    background_jobs_router,
+    prefix="/api/v1",
+)
+app.include_router(
+    redis_jobs_router,
+    prefix="/api/v1",
+)
+app.include_router(
+    persistent_jobs_router,
+    prefix="/api/v1",
+)
 
 app.include_router(health_router)
 

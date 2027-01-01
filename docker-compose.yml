@@ -52,5 +52,61 @@ services:
       timeout: 5s
       retries: 5
 
+  job-worker:
+    build: .
+    command:
+      - python
+      - -m
+      - backend.workers.persistent_job_worker
+    environment:
+      AI_PROVIDER: mock
+      REDIS_URL: redis://redis:6379/0
+      WORKER_METRICS_PORT: "9101"
+      WORKER_METRICS_HOST: "0.0.0.0"
+    depends_on:
+      - mysql
+      - redis
+    restart: unless-stopped
+    stop_grace_period: 90s
+
+  outbox-publisher:
+    build: .
+    command:
+      - python
+      - -m
+      - backend.workers.outbox_publisher
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - mysql
+      - redis
+    restart: unless-stopped
+
+  retry-scheduler:
+    build: .
+    command:
+      - python
+      - -m
+      - backend.workers.retry_scheduler
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - mysql
+      - redis
+    restart: unless-stopped
+
+  job-recovery:
+    build: .
+    command:
+      - python
+      - -m
+      - backend.workers.job_recovery_worker
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - mysql
+      - redis
+    restart: unless-stopped
+
 volumes:
   mysql_data:

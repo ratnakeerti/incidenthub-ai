@@ -1,0 +1,11 @@
+.git
+.gitignore
+.pytest_cache
+.venv
+.vscode
+__pycache__
+*.py[cod]
+.coverage
+.env
+incidenthub-ai-debug.zip
+tests

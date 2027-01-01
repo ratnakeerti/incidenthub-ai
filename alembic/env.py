@@ -10,6 +10,10 @@ from backend.db.models.incident import IncidentModel
 from backend.db.models.user import UserModel
 from backend.db.models.refresh_token import RefreshTokenModel
 from backend.db.models.organization import OrganizationModel
+from backend.db.models.background_job import (
+    BackgroundJob,
+)
+from backend.db.models.job_outbox import JobOutbox
 
 config = context.config
 
