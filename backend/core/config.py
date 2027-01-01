@@ -82,6 +82,36 @@ class Settings(BaseSettings):
         allow_inf_nan=False,
     )
 
+    # Kafka producer configuration
+    kafka_producer_acks: Literal["all"] = "all"
+    kafka_producer_enable_idempotence: bool = True
+    kafka_producer_compression_type: Literal[
+        "none", "gzip", "snappy", "lz4", "zstd"
+    ] = "lz4"
+    kafka_producer_linger_ms: int = Field(
+        default=5,
+        ge=0,
+        le=1000,
+    )
+    kafka_producer_batch_size: int = Field(
+        default=32768,
+        gt=0,
+    )
+    kafka_producer_delivery_timeout_ms: int = Field(
+        default=30000,
+        gt=0,
+    )
+    kafka_producer_request_timeout_ms: int = Field(
+        default=10000,
+        gt=0,
+    )
+    kafka_producer_flush_timeout_seconds: float = Field(
+        default=35.0,
+        gt=0,
+        le=120,
+        allow_inf_nan=False,
+    )
+
     # Redis command budgets and circuit breaker tuning.
     redis_connect_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
     redis_socket_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
