@@ -205,3 +205,14 @@ def disable_rate_limit(monkeypatch):
         "rate_limit_enabled",
         False
     )
+
+@pytest.fixture(autouse=True)
+def disable_incident_kafka_publication(
+    monkeypatch,
+):
+    settings = get_settings()
+    monkeypatch.setattr(
+        settings,
+        "kafka_incident_events_enabled",
+        False,
+    )

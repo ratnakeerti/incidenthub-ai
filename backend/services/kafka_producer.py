@@ -8,9 +8,8 @@ from confluent_kafka import (
     Message,
     Producer,
 )
-
 from backend.schemas.events import EventEnvelope
-
+from threading import Lock
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +27,10 @@ class DeliveryResult:
 
 
 class KafkaPublishError(RuntimeError):
-
     pass
 
 
 class KafkaEventProducer:
-
     def __init__(
         self,
         producer: Producer,
@@ -42,20 +39,27 @@ class KafkaEventProducer:
     ):
 
         self._producer = producer
-
         self._topic = topic
-
         self._flush_timeout_seconds = (
             flush_timeout_seconds
         )
+        self._publish_lock = Lock()
 
     def publish(
         self,
         event: EventEnvelope,
     ) -> DeliveryResult:
 
-        delivery_result: DeliveryResult | None = None
+        with self._publish_lock:
 
+            return self._publish(event)
+        
+    def _publish(
+        self,
+        event: EventEnvelope,
+    ) -> DeliveryResult:
+
+        delivery_result: DeliveryResult | None = None
         delivery_error: KafkaError | None = None
 
         def on_delivery(

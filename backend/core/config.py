@@ -140,6 +140,17 @@ class Settings(BaseSettings):
         default=300000,
         gt=0,
     )
+    
+    # Incident lifecycle event configuration
+    kafka_incident_events_enabled: bool = False
+    kafka_incident_events_topic: str = Field(
+        default="incidenthub.incidents.v1",
+        min_length=1,
+    )
+    kafka_incident_consumer_group_id: str = Field(
+        default="incidenthub-incident-audit-v1",
+        min_length=1,
+    )
 
     # Redis command budgets and circuit breaker tuning.
     redis_connect_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)

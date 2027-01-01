@@ -52,6 +52,16 @@ from functools import lru_cache
 
 from backend.core.redis_client import get_resilient_redis_client
 from backend.services.cache_service import CacheService
+from backend.core.config import get_settings
+from backend.core.kafka_client import (
+    create_kafka_producer,
+)
+from backend.services.event_publisher import (
+    EventPublisher,
+)
+from backend.services.kafka_producer import (
+    KafkaEventProducer,
+)
 
 notifier = SlackNotifier()
 ai_provider = MockAIProvider()
@@ -89,13 +99,46 @@ def get_cache_service() -> CacheService:
         ),
     )
 
+@lru_cache(maxsize=1)
+def _get_kafka_incident_publisher() -> KafkaEventProducer:
+    settings = get_settings()
+    producer = create_kafka_producer(
+        settings
+    )
+    return KafkaEventProducer(
+        producer=producer,
+        topic=settings.kafka_incident_events_topic,
+        flush_timeout_seconds=(
+            settings
+            .kafka_producer_flush_timeout_seconds
+        ),
+    )
+
+def get_incident_event_publisher() -> EventPublisher | None:
+    settings = get_settings()
+    if not settings.kafka_incident_events_enabled:
+        return None
+    return _get_kafka_incident_publisher()
 
 def get_incident_service(
-    repository: IncidentRepository = Depends(get_repository),
-    notifier: Notifier = Depends(get_notifier),
-    ai_provider: AIProvider = Depends(get_ai_provider),
-    unit_of_work: UnitOfWork = Depends(get_unit_of_work),
-    cache_service: CacheService = Depends(get_cache_service),
+    repository: IncidentRepository = Depends(
+        get_repository
+    ),
+    notifier: Notifier = Depends(
+        get_notifier
+    ),
+    ai_provider: AIProvider = Depends(
+        get_ai_provider
+    ),
+    unit_of_work: UnitOfWork = Depends(
+        get_unit_of_work
+    ),
+    cache_service: CacheService = Depends(
+        get_cache_service
+    ),
+    event_publisher: EventPublisher | None = Depends(
+        get_incident_event_publisher
+    ),
 ) -> IncidentService:
 
     return IncidentService(
@@ -103,7 +146,8 @@ def get_incident_service(
         notifier=notifier,
         ai_provider=ai_provider,
         unit_of_work=unit_of_work,
-        cache_service=cache_service
+        cache_service=cache_service,
+        event_publisher=event_publisher,
     )
 
 

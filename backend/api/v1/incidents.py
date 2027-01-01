@@ -1,4 +1,3 @@
-
 from typing import Annotated
 
 from fastapi import (
@@ -28,12 +27,29 @@ from backend.schemas.pagination import (
     IncidentQueryParams,
     PaginatedIncidentResponse
 )
+from uuid import UUID, uuid4
+from fastapi import Request
 
 router = APIRouter(
     prefix="/incidents",
     tags=["Incidents"],
     dependencies=[Depends(get_current_user)]
 )
+
+def get_request_correlation_id(
+    request: Request,
+) -> UUID:
+    request_id = getattr(
+        request.state,
+        "request_id",
+        None,
+    )
+    if request_id is not None:
+        try:
+            return UUID(str(request_id))
+        except ValueError:
+            pass
+    return uuid4()
 
 @router.get(
     "",
@@ -105,17 +121,20 @@ def get_incident(
 )
 def create_incident(
     data: IncidentCreate,
-    service: IncidentServiceDep
+    service: IncidentServiceDep,
+    request: Request,
 ):
-
     incident = Incident(
         incident_id=data.incident_id,
         title=data.title,
-        severity=data.severity
+        severity=data.severity,
     )
-
-    service.create_incident(incident)
-
+    service.create_incident(
+        incident,
+        correlation_id=(
+            get_request_correlation_id(request)
+        ),
+    )
     return incident.get_details()
 
 @router.patch(
@@ -130,14 +149,16 @@ def create_incident(
 def update_incident(
     incident_id: int,
     data: IncidentUpdate,
-    service: IncidentServiceDep
+    service: IncidentServiceDep,
+    request: Request,
 ):
-
     incident = service.update_incident(
         incident_id,
-        data.model_dump(exclude_unset=True)
+        data.model_dump(exclude_unset=True),
+        correlation_id=(
+            get_request_correlation_id(request)
+        ),
     )
-
     return incident.get_details()
 
 @router.delete(
@@ -151,9 +172,13 @@ def update_incident(
 )
 def delete_incident(
     incident_id: int,
-    service: IncidentServiceDep
+    service: IncidentServiceDep,
+    request: Request,
 ):
-
-    service.delete_incident(incident_id)
-
+    service.delete_incident(
+        incident_id,
+        correlation_id=(
+            get_request_correlation_id(request)
+        ),
+    )
     return Response(status_code=204)

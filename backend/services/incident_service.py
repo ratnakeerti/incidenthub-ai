@@ -19,6 +19,16 @@ from pydantic import ValidationError
 from backend.core.cache_keys import CacheKeys
 from backend.schemas.incident import IncidentResponse
 from backend.services.cache_service import CacheService
+from collections.abc import Callable
+from uuid import UUID, uuid4
+
+from backend.schemas.events import EventEnvelope
+from backend.services.event_publisher import (
+    EventPublisher,
+)
+from backend.services.incident_event_factory import (
+    IncidentEventFactory,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +41,42 @@ class IncidentService:
         notifier: Notifier,
         ai_provider: AIProvider,
         unit_of_work: UnitOfWork,
-        cache_service: CacheService | None = None
+        cache_service: CacheService | None = None,
+        event_publisher: EventPublisher | None = None,
     ):
+
         self.repository = repository
         self.notifier = notifier
         self.ai_provider = ai_provider
         self.unit_of_work = unit_of_work
         self.cache_service = cache_service
+        self.event_publisher = event_publisher
+
+    def _publish_event(
+        self,
+        build_event: Callable[
+            [],
+            EventEnvelope | None,
+        ],
+    ) -> None:
+        if self.event_publisher is None:
+            return
+        event = None
+        try:
+            event = build_event()
+            if event is None:
+                return
+            self.event_publisher.publish(event)
+        except Exception:
+            logger.exception(
+                "Incident event publication failed "
+                "after database commit: "
+                "event_id=%s event_type=%s "
+                "organization_id=%s",
+                event.event_id if event else None,
+                event.event_type if event else None,
+                self.repository.organization_id,
+            )
 
     def _invalidate_incident_cache(self, incident_id: int) -> None:
         """Best-effort invalidation; call only after a successful commit."""
@@ -54,8 +93,12 @@ class IncidentService:
                 cache_key,
             )
 
-    def create_incident(self, incident: Incident) -> dict:
-
+    def create_incident(
+        self,
+        incident: Incident,
+        correlation_id: UUID | None = None,
+    ) -> dict:
+        correlation_id = correlation_id or uuid4()
         try:
             self.repository.add(incident)
             self.unit_of_work.commit()
@@ -64,9 +107,21 @@ class IncidentService:
             self.unit_of_work.rollback()
             raise
 
-        # Also covers recreation of an incident ID after stale cache survived.
-        self._invalidate_incident_cache(incident.incident_id)
+        self._invalidate_incident_cache(
+            incident.incident_id
+        )
 
+        self._publish_event(
+            lambda: IncidentEventFactory.created(
+                incident=IncidentEventFactory.snapshot(
+                    incident
+                ),
+                organization_id=(
+                    self.repository.organization_id
+                ),
+                correlation_id=correlation_id,
+            )
+        )
         return self.process_incident(incident)
 
     def process_incident(self, incident: Incident) -> dict:
@@ -90,28 +145,39 @@ class IncidentService:
         return self.repository.get_all()
 
     def update_incident(
-        self, incident_id: int, updates: dict
+        self,
+        incident_id: int,
+        updates: dict,
+        correlation_id: UUID | None = None,
     ) -> Incident:
+        correlation_id = correlation_id or uuid4()
+        before = None
 
         try:
-            incident = self.get_incident(incident_id)
-
+            incident = self.get_incident(
+                incident_id
+            )
+            if self.event_publisher is not None:
+                before = (
+                    IncidentEventFactory.snapshot(
+                        incident
+                    )
+                )
             if updates.get("title") is not None:
                 incident.title = updates["title"]
-
             if updates.get("severity") is not None:
-                incident.severity = updates["severity"]
-
+                incident.severity = (
+                    updates["severity"]
+                )
             status = updates.get("status")
-
-            if status is not None and status != incident.status:
-
+            if (
+                status is not None
+                and status != incident.status
+            ):
                 if status == "RESOLVED":
                     incident.resolve()
-
                 elif status == "OPEN":
                     incident.reopen()
-
             self.repository.save(incident)
             self.unit_of_work.commit()
 
@@ -119,32 +185,69 @@ class IncidentService:
             self.unit_of_work.rollback()
             raise
 
-        self._invalidate_incident_cache(incident_id)
+        self._invalidate_incident_cache(
+            incident_id
+        )
+        if before is not None:
+            self._publish_event(
+                lambda: IncidentEventFactory.updated(
+                    before=before,
+                    after=(
+                        IncidentEventFactory.snapshot(
+                            incident
+                        )
+                    ),
+                    organization_id=(
+                        self.repository.organization_id
+                    ),
+                    correlation_id=correlation_id,
+                )
+            )
         return incident
 
-    def delete_incident(self, incident_id: int) -> None:
+    def delete_incident(
+        self,
+        incident_id: int,
+        correlation_id: UUID | None = None,
+    ) -> None:
+        correlation_id = correlation_id or uuid4()
+        before = None
 
         try:
-            if not self.repository.delete(incident_id):
-                raise IncidentNotFoundError(incident_id)
-
+            if self.event_publisher is not None:
+                incident = self.get_incident(
+                    incident_id
+                )
+                before = (
+                    IncidentEventFactory.snapshot(
+                        incident
+                    )
+                )
+            if not self.repository.delete(
+                incident_id
+            ):
+                raise IncidentNotFoundError(
+                    incident_id
+                )
             self.unit_of_work.commit()
 
         except Exception:
             self.unit_of_work.rollback()
             raise
 
-        self._invalidate_incident_cache(incident_id)
-
-    async def analyze_incident(
-        self, incident_id: int
-    ) -> dict:
-
-        incident = self.get_incident(incident_id)
-
-        return await self.ai_provider.analyze_async(
-            incident.get_details()
+        self._invalidate_incident_cache(
+            incident_id
         )
+        if before is not None:
+            self._publish_event(
+                lambda: IncidentEventFactory.deleted(
+                    incident=before,
+                    organization_id=(
+                        self.repository.organization_id
+                    ),
+                    correlation_id=correlation_id,
+                )
+            )
 
 
     async def analyze_all_incidents(self) -> list[dict]:
