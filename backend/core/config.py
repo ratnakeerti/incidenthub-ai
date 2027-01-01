@@ -111,6 +111,35 @@ class Settings(BaseSettings):
         le=120,
         allow_inf_nan=False,
     )
+    
+    # Kafka consumer configuration
+    kafka_consumer_group_id: str = Field(
+        default="incidenthub-learning-consumer-v1",
+        min_length=1,
+    )
+    kafka_consumer_auto_offset_reset: Literal[
+        "earliest",
+        "latest",
+        "error",
+    ] = "earliest"
+    kafka_consumer_poll_timeout_seconds: float = Field(
+        default=1.0,
+        gt=0,
+        le=10,
+        allow_inf_nan=False,
+    )
+    kafka_consumer_session_timeout_ms: int = Field(
+        default=45000,
+        gt=0,
+    )
+    kafka_consumer_heartbeat_interval_ms: int = Field(
+        default=3000,
+        gt=0,
+    )
+    kafka_consumer_max_poll_interval_ms: int = Field(
+        default=300000,
+        gt=0,
+    )
 
     # Redis command budgets and circuit breaker tuning.
     redis_connect_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
