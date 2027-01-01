@@ -62,6 +62,26 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173"
     ]
 
+    # Apache Kafka configuration
+    kafka_bootstrap_servers: str = Field(
+        default="localhost:9092",
+        min_length=1,
+    )
+    kafka_client_id: str = Field(
+        default="incidenthub-ai",
+        min_length=1,
+    )
+    kafka_learning_topic: str = Field(
+        default="incidenthub.learning.v1",
+        min_length=1,
+    )
+    kafka_metadata_timeout_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        le=30,
+        allow_inf_nan=False,
+    )
+
     # Redis command budgets and circuit breaker tuning.
     redis_connect_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
     redis_socket_timeout_seconds: float = Field(default=0.5, gt=0, le=10, allow_inf_nan=False)
